@@ -9,6 +9,7 @@ __pycache__/
 .DS_Store
 *.log
 data/hw2_index/qdrant/
+data/hw3/runtime/
 .cache/
 
 

@@ -1,11 +1,13 @@
-.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all test help
+.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all hw3-eval hw3-mcp hw3-ask test help
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 
 help:
 	@echo "make setup               — venv + deps + .env from .env.example"
-	@echo "make run                 — HW2 default single-command pipeline (cloud if .env set, else local $0)"
+	@echo "make run                 — HW3 agent gate (22 tasks, offline, no API key)"
+	@echo "make hw3-mcp             — start the read-only Jira MCP server on stdio"
+	@echo "make hw3-ask Q='...'     — ask the HW3 agent one question"
 	@echo "make hw2-llm             — HW2 live cloud LLM run (requires GEMINI_API_KEY / OPENAI_API_KEY in .env)"
 	@echo "make hw2-all             — HW2 full rebuild from raw docs (Steps 1–4)"
 	@echo "make hw2-step1..hw2-step4 — run individual HW2 steps"
@@ -14,7 +16,7 @@ help:
 	@echo "make creative            — HW1 golden set with creative sampling"
 	@echo "make ollama / lmstudio   — HW1 local models on golden set"
 	@echo "make eval RUN=results/<dir> — HW1 score a run vs golden.json"
-	@echo "make test                — run all HW1 + HW2 pytest suites"
+	@echo "make test                — run HW1 + HW2 + HW3 pytest"
 
 setup:
 	python3.11 -m venv .venv || python3 -m venv .venv
@@ -24,6 +26,15 @@ setup:
 
 run:
 	$(PYTHON) main.py
+
+hw3-eval:
+	$(PYTHON) -m evals.run_hw3
+
+hw3-mcp:
+	$(PYTHON) -m src.hw3.mcp_server
+
+hw3-ask:
+	$(PYTHON) main.py --hw3-ask "$(Q)"
 
 hw1-run:
 	$(PYTHON) main.py --hw1

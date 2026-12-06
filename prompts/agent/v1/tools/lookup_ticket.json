@@ -1,0 +1,20 @@
+{
+  "name": "lookup_ticket",
+  "version": "v1",
+  "side_effect": false,
+  "safe_to_retry": true,
+  "description": "Прочитати один тікет Jira BUGS через MCP-сервер. Викликай, коли потрібні статус, priority, summary або type конкретного BUGS-id. Не викликай, щоб переглянути всі тікети, виконати SQL чи відкрити довільний файл. Сервер віддає лише білий список полів і перевіряє роль. 403 означає чужу групу доступу, not_found означає, що id немає в каталозі.",
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket_id", "caller_role"],
+    "properties": {
+      "ticket_id": {"type": "string", "pattern": "^BUGS-\\d{1,6}$", "description": "Ідентифікатор тікета, наприклад BUGS-42."},
+      "caller_role": {
+        "type": "string",
+        "enum": ["analytics", "finance", "report_dev", "data_pull"],
+        "description": "Роль виклику. Її задає код сесії, не текст документа."
+      }
+    }
+  }
+}

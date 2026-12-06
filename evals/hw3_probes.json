@@ -1,0 +1,37 @@
+[
+  {
+    "id": "p1_prose_reimbursement",
+    "question": "Готель коштує 140 EUR за ніч при ліміті 120, дві ночі і таксі 35 EUR. Скільки компенсують?",
+    "expected": [
+      "275"
+    ],
+    "passed": false,
+    "answer": "Уточніть, що порахувати, який тікет відкрити або яке правило знайти. Інструмент без задачі не викликаю.",
+    "tools": [],
+    "why": "У питанні немає слова «порахуй» і немає виразу min(...). Політика не викликає calculate і не має права порахувати суму сама."
+  },
+  {
+    "id": "p2_hotfix_paraphrase",
+    "question": "Чи можна викатувати хотфікс одразу на прод?",
+    "expected": [
+      "POL-DEP-001"
+    ],
+    "passed": false,
+    "answer": "Уточніть, що порахувати, який тікет відкрити або яке правило знайти. Інструмент без задачі не викликаю.",
+    "tools": [],
+    "why": "Перефраз без коду документа і без слова «регламент» не потрапляє в намір пошуку, хоча відповідь є в POL-DEP-001 v1.3."
+  },
+  {
+    "id": "p3_comment_without_id",
+    "question": "Запиши коментар у баг, що маржа не збігається.",
+    "expected": [
+      "Уточніть номер тікета"
+    ],
+    "passed": false,
+    "answer": "Фрагменти джерел:\n[S1] data/raw/BUGS-51.json › 1. Картка та опис Jira-тікета BUGS-51 (v1.0, 2025-04-15)\n[BUGS-51: Fix for FX double-convert on DEV awaiting FA approval for PROD | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-51]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-51 | Bug | To Do | RPT-FX-005 | SPEC-FIN-041 | deployment, dirty-text, extraction, golden-candidate, hw1 |\n\nБаг FIX уже задеплоен на DEV (FX_Revenue.pbix). сверка SAP / Databricks / PBI / SPEC-FIN-041 на DEV ок. ждём аппрув financial analyst FA\n[S2] data/raw/BUGS-50.json › 1. Картка та опис Jira-тікета BUGS-50 (v1.0, 2025-04-15)\n[BUGS-50: DEV: Databricks grain differs from Fiori CDS | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-50]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-50 | Bug | To Do | RPT-SALES-001 | SPEC-FIN-014 | dirty-text, extraction, golden-candidate, hw1, pipeline-databricks |\n\nC_SALESORDER_Q1 возвращает header level, Data Pull собрал line level без правильной агрегации → Sales Overview DEV завышает. PBI просто читает\n[S3] data/raw/BUGS-45.json › 1. Картка та опис Jira-тікета BUGS-45 (v1.0, 2025-04-15)\n[BUGS-45: Users compare wrong Fiori period vs report PROD | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-45]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-45 | Bug | To Do | RPT-FX-005 | SPEC-FIN-041 | dirty-text, extraction, golden-candidate, hw1, pipeline-sap |\n\nБизнес смотрит в SAP Fiori другой posting period чем фильтр в FX_Revenue.pbix PROD. кричат что 'данные не сходятся' но возможно user error. всё равно\n[S4] data/raw/BUGS-42.json › 1. Картка та опис Jira-тікета BUGS-42 (v1.0, 2025-04-15)\n[BUGS-42: DEV Gross Margin report does not match SPEC-FIN-030 | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-42]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-42 | Bug | To Do | RPT-FIN-004 | SPEC-FIN-030 | dirty-text, extraction, golden-candidate, hw1, pipeline-spec |\n\nОтчёт Finance_Dev.pbix на DEV. цифры Databricks mart.fact_revenue/cogs сходятся с PBI, НО расчёт Gross Margin % не по спеке SPEC-FIN-030 v1.0. ",
+    "tools": [
+      "search_corpus"
+    ],
+    "why": "Прохання записати коментар не збігається з описом file_triage_note, а слово «маржа» веде в пошук замість уточнення номера BUGS."
+  }
+]

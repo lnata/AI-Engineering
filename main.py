@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified CLI entrypoint for Analytics Ticket Copilot (branch `hw2`: defaults to HW2 RAG + Evals)."""
+"""Unified CLI entrypoint for Analytics Ticket Copilot (branch `hw3`: defaults to the HW3 agent)."""
 
 from __future__ import annotations
 
@@ -48,10 +48,46 @@ def _run_hw2_pipeline(*, require_cloud: bool, prompt_version: str) -> None:
         raise SystemExit(1)
 
 
+def _run_hw3_pipeline() -> None:
+    from src.hw3.eval_runner import main as run_hw3
+
+    run_hw3()
+
+
+def answer_hw3(question: str, *, role: str, approvals: list[str], faults: str) -> None:
+    from src.hw3.agent import Agent
+    from src.hw3.memory import MemoryStore
+    from src.hw3.notes import NoteStore
+
+    runtime = ROOT / "data" / "hw3" / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    agent = Agent(
+        memory=MemoryStore(runtime / "memory.json"),
+        notes=NoteStore(runtime / "notes.json"),
+        approvals=set(approvals),
+        faults=[item.strip() for item in faults.split(",") if item.strip()],
+        caller_role=role,
+    )
+    try:
+        result = agent.ask(question)
+    finally:
+        agent.close()
+    print(result.answer)
+    print(
+        f"\n[stop={result.stop_reason} steps={result.model_calls} "
+        f"tools={','.join(call.name for call in result.tool_calls) or '-'} "
+        f"notes={result.notes_written} simulated_usd={result.usd_simulated}]"
+    )
+
+
 def main() -> None:
     load_dotenv(ROOT / ".env")
-    parser = argparse.ArgumentParser(description="Analytics Ticket Copilot CLI (HW2 default; --hw1 for HW1)")
+    parser = argparse.ArgumentParser(description="Analytics Ticket Copilot CLI (HW3 agent by default)")
     parser.add_argument("--hw1", action="store_true", help="Run HW1 structured Jira ticket extraction")
+    parser.add_argument("--hw3-ask", default=None, help="Ask the HW3 agent one question")
+    parser.add_argument("--role", default="analytics", help="Caller role for the MCP ticket catalog")
+    parser.add_argument("--approve", action="append", default=[], help="Idempotency key approved in code")
+    parser.add_argument("--faults", default="", help="Injected tool faults, for example timeout or schema")
     parser.add_argument("--hw2-rag", action="store_true", help="Run HW2 cited RAG demo or single --question")
     parser.add_argument("--hw2-eval", action="store_true", help="Run HW2 judge calibration + 28-question RAG eval")
     parser.add_argument(
@@ -67,9 +103,14 @@ def main() -> None:
     parser.add_argument("--prompt-version", default=None, help="Override prompt version (e.g. v1, v2)")
     args = parser.parse_args()
 
+    hw2_requested = args.hw2_rag or args.hw2_eval or args.hw2_llm or args.question
+    if args.hw3_ask and not hw2_requested:
+        answer_hw3(args.hw3_ask, role=args.role, approvals=args.approve, faults=args.faults)
+        return
+
     # Route explicit --hw1 or HW1-specific flags to HW1 extraction
     wants_hw1 = args.hw1 or args.ids is not None or args.limit is not None or args.sampling is not None or args.config is not None
-    if wants_hw1 and not (args.hw2_rag or args.hw2_eval or args.hw2_llm):
+    if wants_hw1 and not hw2_requested:
         cfg = load_config(args.config or "config.yaml")
         if args.sampling:
             cfg.run.sampling_profile = args.sampling
@@ -113,8 +154,8 @@ def main() -> None:
             pipe.close()
         return
 
-    # Default zero-flag invocation (`python main.py` / `make run`) executes HW2 cleanly
-    _run_hw2_pipeline(require_cloud=False, prompt_version=args.prompt_version or "v2")
+    # Default zero-flag invocation (`python main.py` / `make run`) executes the HW3 agent gate.
+    _run_hw3_pipeline()
 
 
 if __name__ == "__main__":

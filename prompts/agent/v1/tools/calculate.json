@@ -1,0 +1,20 @@
+{
+  "name": "calculate",
+  "version": "v1",
+  "side_effect": false,
+  "safe_to_retry": true,
+  "description": "Порахувати арифметичний вираз з числами, дужками і функціями min або max. Викликай, коли відповідь є числом, якого немає ні в питанні як готовий результат, ні в документі. Не викликай для пошуку політики. Не підставляй число з голови, якщо інструмент повернув помилку. Формат виразу: min(140, 120) * 2 + 35 або 10*2.",
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["expression"],
+    "properties": {
+      "expression": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Вираз лише з чисел, + - * / дужок, min і max."
+      }
+    }
+  }
+}
