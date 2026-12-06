@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from pathlib import Path
 
 from src.config import ROOT
@@ -83,12 +84,17 @@ class CorpusSearch:
         self.bm25 = BM25LexicalIndex(self.chunks)
         self.embedder = HashEmbedder()
         self._vectors = [self.embedder.embed(chunk.text) for chunk in self.chunks]
+        self.last_search_ms = 0.0
+        self.last_rerank_ms = 0.0
 
     def search(self, query: str, top_k: int = 5) -> dict:
         top_k = max(1, min(int(top_k), 8))
         if not query.strip():
+            self.last_search_ms = 0.0
+            self.last_rerank_ms = 0.0
             return {"status": "ok", "query": query, "hit_count": 0, "hits": [], "retrieval": "hybrid_rrf"}
 
+        started = time.perf_counter()
         q_vec = self.embedder.embed(query)
         dense: list[tuple[ChunkRecord, float]] = []
         for chunk, vec in zip(self.chunks, self._vectors):
@@ -98,6 +104,8 @@ class CorpusSearch:
         dense = dense[:12]
 
         lexical = self.bm25.search(query, top_k=12)
+        self.last_search_ms = (time.perf_counter() - started) * 1000
+        rerank_started = time.perf_counter()
         fused = reciprocal_rank_fusion(dense, lexical, rrf_k=60)
 
         ordered: list[ChunkRecord] = []
@@ -113,6 +121,7 @@ class CorpusSearch:
                 seen.add(hit.chunk_id)
             if len(ordered) >= top_k:
                 break
+        self.last_rerank_ms = (time.perf_counter() - rerank_started) * 1000
 
         hits = []
         for chunk in ordered[:top_k]:

@@ -17,3 +17,9 @@ charset-normalizer>=3.3
 qdrant-client>=1.12
 rank-bm25>=0.2.2
 fastembed>=0.4
+
+# HW4: API gateway, Redis cache and rate limit. Tests use fakeredis when REDIS_URL is unset.
+fastapi>=0.115
+uvicorn>=0.32
+redis>=5.0
+fakeredis>=2.26

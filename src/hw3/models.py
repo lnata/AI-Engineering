@@ -126,6 +126,7 @@ class ToolCallRecord(BaseModel):
     text: str = ""
     data: dict[str, Any] | None = None
     schema_error: str | None = None
+    elapsed_ms: float = 0.0
 
 
 class AgentResult(BaseModel):
@@ -140,3 +141,4 @@ class AgentResult(BaseModel):
     notes_written: int
     elapsed_ms: float
     caller_role: str
+    stage_ms: dict[str, float] = Field(default_factory=dict)

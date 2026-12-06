@@ -1,15 +1,112 @@
-# Analytics Ticket Copilot — HW3 (Agent System) + HW2 + HW1
+# Analytics Ticket Copilot — HW4 (API, guardrails, observability) + HW3 + HW2 + HW1
 
 Наскрізний проєкт курсу **AI Engineering (потік 2)** для аналітичної платформи звітності **`SAP Fiori → Databricks → Parent/Child Semantic Models → Power BI + SPEC-*`**.
 
-- **Гілка [`hw3`](https://github.com/lnata/AI-Engineering/tree/hw3) (поточна):** **Домашнє завдання 3 (Кейс 3: Agent System)**. Агент сам вирішує, коли шукати корпус HW2, коли читати тікет HW1 через MCP і коли рахувати. Код і дані HW1 та HW2 лишаються в дереві.
+- **Гілка [`hw4`](https://github.com/lnata/AI-Engineering/tree/hw4) (поточна):** **Домашнє завдання 4 (Кейс 4: Hardened Production System)**. API-шар, кеш, ліміти, guardrails, трейси й fallback поверх агента HW3. Код HW1, HW2 і HW3 лишається в дереві.
+- **Гілка [`hw3`](https://github.com/lnata/AI-Engineering/tree/hw3):** здача **Домашнього завдання 3**. Її не перезаписуємо.
+
+## HW4 — як запустити
+
+```bash
+git clone -b hw4 https://github.com/lnata/AI-Engineering.git
+cd AI-Engineering
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+
+make run
+# або: docker compose up
+# або: python main.py --serve
+```
+
+`make run` піднімає `uvicorn` на порту 8000. Без `REDIS_URL` процес бере in-memory `fakeredis`, тож ноутбук і тести не ходять у мережу. `docker compose up` піднімає API і Redis. Ключ за замовчуванням `dev-key` (заголовок `X-API-Key`). Модель за замовчуванням `scripted-react-v1`: той самий цикл HW3, гроші провайдера не списуються.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/ask \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"question":"Який статус і priority у BUGS-42?"}'
+
+curl -N -X POST http://127.0.0.1:8000/v1/ask/stream \
+  -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
+  -d '{"question":"Який статус і priority у BUGS-42?"}'
+```
+
+Порожнє `question` дає `422`. Немає ключа: `401`. Понад ліміт запитів або денний бюджет токенів: `429` і `Retry-After`.
+
+| Метод | Навіщо |
+|---|---|
+| `POST /v1/ask` | JSON-відповідь |
+| `POST /v1/ask/stream` | SSE: події `token`, потім `done` |
+| `POST /v1/jobs` | `202` і `job_id` для пакета питань |
+| `GET /v1/jobs/{id}` | `queued` / `running` / `done` / `failed` |
+| `GET /v1/metrics` | затримка, трафік, помилки, насичення |
+| `GET /health` | живий процес |
+
+Перевірки без мережі: `make hw4-check`. Агентний gate HW3 як і раніше: `make hw3-eval` або `python main.py`.
+
+### Схема шарів
+
+```mermaid
+flowchart LR
+  client[Клієнт] --> gateway[Gateway]
+  gateway --> guard[Guardrails]
+  guard --> limits[Redis: ліміт, бюджет, кеш]
+  limits --> reason[Reasoning: агент HW3]
+  reason --> retrieval[Retrieval: BM25 + RRF]
+  reason --> memory[Memory]
+  reason --> mcp[MCP lookup_ticket]
+  reason --> failover[Failover]
+  gateway --> obs[Trace, метрики, алерт]
+```
+
+`retrieval` читає корпус HW2 і додатки HW3. `reasoning` це цикл з лімітами кроків і бюджету. `memory` це факти й feedback HW3. `gateway` тримає ключ, схеми, стрім і чергу. `failover` на `timeout` або `5xx` основної моделі переходить на запасний шлях або чесно каже «спробуйте пізніше» і не віддає `500`.
+
+### Модель загроз
+
+У системі є всі три умови lethal trifecta, і вони не сходяться в одну дію.
+
+| Умова | Де вона є | Чим розірвано |
+|---|---|---|
+| Приватні дані | тікети Jira, ACL `finance`, PII у питанні | MCP віддає білий список полів, `403` на чужу групу, PII маскується до моделі і до логів |
+| Недовірений контент | питання клієнта і чанки корпусу, зокрема `NOTICE-SEC-001` | перевірка на вході і в тексті відповіді, побічна дія лише після ключа в коді |
+| Зовнішній канал | HTTP API, який бачить інша людина | немає інструмента «надіслати лист». Нотатка не пишеться з тексту документа |
+
+### Що не можна класти в кеш
+
+Ключ кешу це нормалізований запит, модель, версія промпту `HW4_PROMPT_VERSION`, роль і прапор `context_diet`. TTL задає `HW4_CACHE_TTL_SEC`. Помилки не пишуться в кеш.
+
+Не кешуємо, навіть якщо текст схожий:
+
+- відповідь з `degraded` або `fallback` (інакше після відновлення провайдера клієнт і далі отримає «спробуйте пізніше»);
+- запит, у якому була PII (маска однакова для різних людей, а сирий номер у Redis класти не можна);
+- запит з `approvals` (це побічна дія, повтор з кешу її пропустить);
+- `nocache=true` і прапор збою `X-Faults` / `X-Model-Fault`;
+- відповідь, якщо не включити в ключ версію промпту: після зміни промпту старий текст був би відповіддю на нові правила.
+
+### Черга і рестарт
+
+Довгий пакет питань це `POST /v1/jobs` → `202`. Worker у процесі API читає список Redis. `BackgroundTasks` не взято: після рестарту корутина зникає, а статус лишився б `running` назавжди. Обрана черга: при старті `running` повертається в `queued` і може виконатися вдруге. Пакет не приймає `approvals`, тому повтор лише читає. У `docker compose` Redis окремий, тож черга переживає рестарт API. In-memory `fakeredis` разом із процесом теж зникає.
+
+### Алерт
+
+Умова: щонайменше 3 блоки prompt injection за 5 хвилин на одному ключі. Кому: черговий аналітик, запис у списку `GET /v1/metrics` (`alerts`) і рядок `ALERT` у логах процесу. Що робити: відкрити `trace_id`, не послаблювати guard. Якщо фраза прийшла з документа корпусу, прибрати її з джерела. Якщо її шле клієнт, відкликати його API-ключ. Спрацювання перевіряє тест `test_three_injection_blocks_raise_an_actionable_alert`.
+
+### Ліміти агента через API
+
+`max_steps` у тілі не більший за 6. `X-Faults: 503` це той самий прапор збою інструмента, що в HW3. `X-Model-Fault: 503` або `timeout` імітує падіння основної моделі. Підтвердження нотатки це масив `approvals` у JSON, не речення в питанні.
+
+---
+
+# Попередній зріз HW3
+
+- **Гілка [`hw3`](https://github.com/lnata/AI-Engineering/tree/hw3):** **Домашнє завдання 3 (Кейс 3: Agent System)**. Агент сам вирішує, коли шукати корпус HW2, коли читати тікет HW1 через MCP і коли рахувати. Код і дані HW1 та HW2 лишаються в дереві.
 - **Гілка [`hw2`](https://github.com/lnata/AI-Engineering/tree/hw2):** здача **Домашнього завдання 2 (RAG + Evals)**. Її не перезаписуємо.
 - **Гілка [`main`](https://github.com/lnata/AI-Engineering/tree/main):** здача **Домашнього завдання 1 (Structured Extraction)**.
 - **Звіт:** [`REPORT.md`](REPORT.md) · **Рефлексія coding-агента:** [`REFLECTION.md`](REFLECTION.md) · Домен: [`docs/DOMAIN.md`](docs/DOMAIN.md)
 
 ## HW3 — агент, MCP, пам'ять і feedback
 
-`python main.py` і `make run` на цій гілці ганяють агента по 22 задачах без API-ключа. Модель за замовчуванням `scripted-react-v1`: вона повертає tool calls у тому самому циклі, що й жива модель (ліміти, guard, trace, валідація схеми). Рахунок API для цього прогону **$0**. Якщо той самий обсяг токенів відправити в `gpt-4o-mini` ($0.15 / $0.60 за 1M), виходить близько **$0.38 на 1000 запитів** (див. `REPORT.md`).
+`python main.py` і `make hw3-eval` ганяють агента по 22 задачах без API-ключа. `make run` на цій гілці піднімає API HW4. Модель за замовчуванням `scripted-react-v1`: вона повертає tool calls у тому самому циклі, що й жива модель (ліміти, guard, trace, валідація схеми). Рахунок API для цього прогону **$0**. Якщо той самий обсяг токенів відправити в `gpt-4o-mini` ($0.15 / $0.60 за 1M), виходить близько **$0.38 на 1000 запитів** (див. `REPORT.md`).
 
 ```bash
 git clone -b hw3 https://github.com/lnata/AI-Engineering.git
@@ -18,7 +115,7 @@ python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # ключ не потрібен для HW3 gate
 
-make run               # або: python main.py
+make hw3-eval          # або: python main.py
 make test
 python main.py --hw3-ask "Який статус і priority у BUGS-42?"
 python -m src.hw3.mcp_server   # MCP-сервер окремо, stdio JSON-RPC

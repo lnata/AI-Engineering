@@ -135,7 +135,13 @@ def _limits_for(task: Task) -> Limits:
     return Limits(**data)
 
 
-def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]:
+def run_task(
+    task: Task,
+    mcp: McpClient,
+    search: CorpusSearch,
+    *,
+    context_diet: bool = False,
+) -> dict[str, Any]:
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         memory = MemoryStore(root / "memory.json")
@@ -149,6 +155,7 @@ def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]
             faults=list(task.faults),
             limits=_limits_for(task),
             caller_role=task.caller_role,
+            context_diet=context_diet,
         )
         failures: list[str] = []
         answers: list[dict[str, Any]] = []
@@ -214,14 +221,21 @@ def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]
     }
 
 
-def run_suite(*, runs: int = 1, tasks: list[Task] | None = None) -> dict[str, Any]:
+def run_suite(
+    *,
+    runs: int = 1,
+    tasks: list[Task] | None = None,
+    context_diet: bool = False,
+) -> dict[str, Any]:
     tasks = tasks if tasks is not None else load_tasks()
     mcp = McpClient()
     search = CorpusSearch()
     try:
         per_run = []
         for _ in range(runs):
-            per_run.append([run_task(task, mcp, search) for task in tasks])
+            per_run.append(
+                [run_task(task, mcp, search, context_diet=context_diet) for task in tasks]
+            )
     finally:
         mcp.close()
     return _aggregate(per_run)

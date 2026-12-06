@@ -83,6 +83,7 @@ def answer_hw3(question: str, *, role: str, approvals: list[str], faults: str) -
 def main() -> None:
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser(description="Analytics Ticket Copilot CLI (HW3 agent by default)")
+    parser.add_argument("--serve", action="store_true", help="Start the HW4 API on port 8000")
     parser.add_argument("--hw1", action="store_true", help="Run HW1 structured Jira ticket extraction")
     parser.add_argument("--hw3-ask", default=None, help="Ask the HW3 agent one question")
     parser.add_argument("--role", default="analytics", help="Caller role for the MCP ticket catalog")
@@ -102,6 +103,12 @@ def main() -> None:
     parser.add_argument("--sampling", default=None, help="HW1: override sampling profile (default|creative)")
     parser.add_argument("--prompt-version", default=None, help="Override prompt version (e.g. v1, v2)")
     args = parser.parse_args()
+
+    if args.serve:
+        import uvicorn
+
+        uvicorn.run("src.hw4.api:app", host="0.0.0.0", port=8000)
+        return
 
     hw2_requested = args.hw2_rag or args.hw2_eval or args.hw2_llm or args.question
     if args.hw3_ask and not hw2_requested:

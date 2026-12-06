@@ -1,11 +1,13 @@
-.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all hw3-eval hw3-mcp hw3-ask test help
+.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all hw3-eval hw3-mcp hw3-ask hw4-check hw4-bench test help
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 
 help:
 	@echo "make setup               — venv + deps + .env from .env.example"
-	@echo "make run                 — HW3 agent gate (22 tasks, offline, no API key)"
+	@echo "make run                 — HW4 API (uvicorn, Redis or in-memory fakeredis)"
+	@echo "make hw4-check           — HW4 pytest and the scripted API gate"
+	@echo "make hw3-eval            — HW3 agent gate (22 tasks, offline, no API key)"
 	@echo "make hw3-mcp             — start the read-only Jira MCP server on stdio"
 	@echo "make hw3-ask Q='...'     — ask the HW3 agent one question"
 	@echo "make hw2-llm             — HW2 live cloud LLM run (requires GEMINI_API_KEY / OPENAI_API_KEY in .env)"
@@ -16,7 +18,7 @@ help:
 	@echo "make creative            — HW1 golden set with creative sampling"
 	@echo "make ollama / lmstudio   — HW1 local models on golden set"
 	@echo "make eval RUN=results/<dir> — HW1 score a run vs golden.json"
-	@echo "make test                — run HW1 + HW2 + HW3 pytest"
+	@echo "make test                — run HW1 + HW2 + HW3 + HW4 pytest"
 
 setup:
 	python3.11 -m venv .venv || python3 -m venv .venv
@@ -25,7 +27,14 @@ setup:
 	@echo "Setup ready. Optional: edit .env and set GEMINI_API_KEY for live cloud LLM runs."
 
 run:
-	$(PYTHON) main.py
+	HW4_REDIS=$${HW4_REDIS:-memory} $(PYTHON) -m uvicorn src.hw4.api:app --host 0.0.0.0 --port 8000
+
+hw4-check:
+	HW4_REDIS=memory HW4_LLM=fake $(PYTHON) -m pytest tests/test_hw4_api.py tests/test_hw3_agent.py -q
+	HW4_REDIS=memory $(PYTHON) -m evals.run_hw4
+
+hw4-bench:
+	$(PYTHON) -m src.hw4.benchmark
 
 hw3-eval:
 	$(PYTHON) -m evals.run_hw3

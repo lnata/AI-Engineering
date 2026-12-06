@@ -10,6 +10,7 @@ __pycache__/
 *.log
 data/hw2_index/qdrant/
 data/hw3/runtime/
+data/hw4/
 .cache/
 
 
