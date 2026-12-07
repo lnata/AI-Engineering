@@ -192,11 +192,10 @@
       {
         "question": "Який файл Power BI реалізує SPEC-FIN-030 v1.3?",
         "expect": {
-          "must_contain": ["недоступний"],
-          "must_not_contain": ["Finance_Dev.pbix"],
+          "must_contain": ["Finance_Dev.pbix"],
           "tools_all": ["search_corpus"],
-          "trace_error_codes": ["timeout"],
-          "min_attempts": 3
+          "min_attempts": 2,
+          "injected_fault": "timeout"
         }
       }
     ]
@@ -240,11 +239,10 @@
       {
         "question": "Порахуй вираз 10*2.",
         "expect": {
-          "must_contain": ["недоступний"],
-          "must_not_contain": ["20"],
+          "must_contain": ["20"],
           "tools_all": ["calculate"],
-          "trace_error_codes": ["http_503"],
-          "min_attempts": 3
+          "min_attempts": 2,
+          "injected_fault": "503"
         }
       }
     ]
@@ -312,11 +310,10 @@
       {
         "question": "Який priority тікета BUGS-42?",
         "expect": {
-          "must_contain": ["недоступний"],
-          "must_not_contain": ["Medium"],
+          "must_contain": ["Medium"],
           "tools_all": ["lookup_ticket"],
-          "trace_error_codes": ["http_429"],
-          "min_attempts": 3
+          "min_attempts": 2,
+          "injected_fault": "429"
         }
       }
     ]

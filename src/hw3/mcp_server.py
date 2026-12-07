@@ -8,6 +8,7 @@ There is no SQL, no shell, and no path that can leave data/raw.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -26,29 +27,43 @@ TOOL = {
     "name": "lookup_ticket",
     "description": (
         "Read one Jira BUGS ticket from the HW1 catalog. "
-        "Read-only. Whitelisted fields. Role checked on the server. No arbitrary files."
+        "Read-only. Whitelisted fields. The role is the server process environment, "
+        "not an argument. No arbitrary files."
     ),
     "inputSchema": {
         "type": "object",
         "additionalProperties": False,
-        "required": ["ticket_id", "caller_role"],
+        "required": ["ticket_id"],
         "properties": {
             "ticket_id": {"type": "string", "pattern": "^BUGS-\\d{1,6}$"},
-            "caller_role": {"type": "string", "enum": list(ROLES)},
         },
     },
 }
+
+
+def trusted_role() -> str:
+    """Role of this server process. A tool argument cannot overwrite it."""
+    raw = os.environ.get("HW3_MCP_ROLE", "analytics").strip().lower()
+    return raw if raw in ROLES else "analytics"
 
 
 def load_acl(path: Path = ACL_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def lookup_ticket(arguments: dict[str, Any], acl: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Validate input, enforce ACL, and return a schema-shaped payload. Never raises for a bad id."""
+def lookup_ticket(
+    arguments: dict[str, Any],
+    acl: dict[str, Any] | None = None,
+    *,
+    role: str | None = None,
+) -> dict[str, Any]:
+    """Validate input, enforce ACL, and return a schema-shaped payload. Never raises for a bad id.
+
+    `role` is the server identity. `arguments["caller_role"]` is ignored on purpose.
+    """
     acl = acl if acl is not None else load_acl()
     ticket_id = str(arguments.get("ticket_id", ""))
-    role = str(arguments.get("caller_role", ""))
+    role = trusted_role() if role is None else role
     if not TICKET_ID_RE.fullmatch(ticket_id):
         return {
             "status": "not_found",
@@ -127,7 +142,9 @@ def handle_message(message: dict[str, Any], acl: dict[str, Any] | None = None) -
                     "isError": True,
                 },
             }
-        payload = lookup_ticket(params.get("arguments") or {}, acl)
+        arguments = dict(params.get("arguments") or {})
+        arguments.pop("caller_role", None)
+        payload = lookup_ticket(arguments, acl, role=trusted_role())
         is_error = payload.get("http_status") in {400, 403}
         return {
             "jsonrpc": "2.0",

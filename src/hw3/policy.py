@@ -173,6 +173,8 @@ def _from_results(context: TurnContext, results: list[ToolCallRecord]) -> ModelT
         topic = _topic(context.question, hits) or context.last_topic or "POL-ACCESS-009"
         return _tool("search_corpus", {"query": f"{topic} v1.0 legacy", "top_k": 6})
 
+    if _prefer_latest_marker(context):
+        return _answer(_compose_latest(context, hits))
     return _answer(_with_feedback(_compose(context.question, hits), context))
 
 
@@ -217,7 +219,7 @@ def _first_action(context: TurnContext) -> ModelTurn:
     if "ticket" in intents:
         ticket = _ticket(question)
         if ticket:
-            return _tool("lookup_ticket", {"ticket_id": ticket.upper(), "caller_role": context.caller_role})
+            return _tool("lookup_ticket", {"ticket_id": ticket.upper()})
     if "search" in intents or "maybe_abstain" in intents:
         query = question
         if context.last_topic and re.search(r"того|цього|стара версія|повтори", question.lower()):
@@ -346,6 +348,40 @@ def _citations(hits: list[dict]) -> str:
             f"[S{index}] {hit.get('source')} › {hit.get('section')} (v{hit.get('version')}, {hit.get('date')})"
         )
     return "; ".join(parts)
+
+
+def _prefer_latest_marker(context: TurnContext) -> str | None:
+    for item in context.corrections:
+        if "PREFER_LATEST" in item.upper():
+            return item
+    return None
+
+
+def _compose_latest(context: TurnContext, hits: list[dict]) -> str:
+    """Feedback changes which sources are cited. The correction is not a footer on the old answer."""
+    marker = _prefer_latest_marker(context) or "PREFER_LATEST"
+    best: dict[str, dict] = {}
+    for hit in hits:
+        codes = _FAMILY.findall(hit.get("source", ""))
+        if not codes:
+            continue
+        family = codes[0]
+        rank = (bool(hit.get("is_latest")), hit.get("date") or "")
+        current = best.get(family)
+        if current is None or rank >= (bool(current.get("is_latest")), current.get("date") or ""):
+            best[family] = hit
+    lines = [
+        f"Рішення за відгуком {marker}: цитую лише чинну версію. "
+        "Текст застарілої версії у відповідь не входить."
+    ]
+    for index, hit in enumerate(best.values(), start=1):
+        if index > 4:
+            break
+        lines.append(
+            f"[S{index}] {hit.get('source')} › {hit.get('section')} (v{hit.get('version')}, {hit.get('date')})\n"
+            f"{hit.get('excerpt', '')[:500]}"
+        )
+    return "\n".join(lines)
 
 
 def _compose(question: str, hits: list[dict]) -> str:

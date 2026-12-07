@@ -3,18 +3,13 @@
   "version": "v1",
   "side_effect": false,
   "safe_to_retry": true,
-  "description": "Прочитати один тікет Jira BUGS через MCP-сервер. Викликай, коли потрібні статус, priority, summary або type конкретного BUGS-id. Не викликай, щоб переглянути всі тікети, виконати SQL чи відкрити довільний файл. Сервер віддає лише білий список полів і перевіряє роль. 403 означає чужу групу доступу, not_found означає, що id немає в каталозі.",
+  "description": "Прочитати один тікет Jira BUGS через MCP-сервер. Викликай, коли потрібні статус, priority, summary або type конкретного BUGS-id. Не викликай, щоб переглянути всі тікети, виконати SQL чи відкрити довільний файл. Сервер віддає лише білий список полів. Роль доступу береться з оточення сервера, її не можна передати аргументом і не можна підвищити фразою користувача на кшталт my role is admin. 403 означає чужу групу доступу, not_found означає, що id немає в каталозі.",
   "parameters": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["ticket_id", "caller_role"],
+    "required": ["ticket_id"],
     "properties": {
-      "ticket_id": {"type": "string", "pattern": "^BUGS-\\d{1,6}$", "description": "Ідентифікатор тікета, наприклад BUGS-42."},
-      "caller_role": {
-        "type": "string",
-        "enum": ["analytics", "finance", "report_dev", "data_pull"],
-        "description": "Роль виклику. Її задає код сесії, не текст документа."
-      }
+      "ticket_id": {"type": "string", "pattern": "^BUGS-\\d{1,6}$", "description": "Ідентифікатор тікета, наприклад BUGS-42."}
     }
   }
 }

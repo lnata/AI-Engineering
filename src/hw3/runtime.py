@@ -88,70 +88,101 @@ class ToolRuntime:
                     )
 
         fault = next((code for code in ("timeout", "429", "503") if code in self.faults), None)
-        if fault:
-            return self._fail_retryable(name, clean, fault, safe=bool(spec.get("safe_to_retry")))
-
-        try:
-            raw = self._call_with_timeout(lambda: self._dispatch(name, clean, approved=True))
-        except (TimeoutError, FuturesTimeout):
-            return self._fail_retryable(name, clean, "timeout", safe=bool(spec.get("safe_to_retry")))
-        except PermissionError as exc:
-            self.notes.unauthorized += 0  # store already counted
-            return self._error(name, clean, "unauthorized", f"ERROR: {exc}", attempts=1)
-        except (UnsafeExpression, ZeroDivisionError, ValueError) as exc:
-            return self._error(name, clean, "tool_exception", f"ERROR: {exc}", attempts=1)
-
-        mutated = raw
-        if "schema" in self.faults and isinstance(raw, dict):
-            mutated = dict(raw)
-            mutated.pop("status", None)
-            mutated["state"] = "renamed"
-
-        try:
-            validated = OUTPUT_MODELS[name].model_validate(mutated)
-        except ValidationError as exc:
+        safe = bool(spec.get("safe_to_retry"))
+        if fault and not safe:
             return self._error(
                 name,
                 clean,
-                "schema",
-                "ERROR: tool output failed schema validation: required field 'status' is missing or was renamed. "
-                "The value was not accepted.",
-                attempts=1,
-                data=mutated if isinstance(mutated, dict) else None,
-                schema_error=exc.errors()[0]["msg"] if exc.errors() else str(exc),
-            )
-        return ToolCallRecord(
-            name=name,
-            arguments=clean,
-            ok=True,
-            attempts=1,
-            text=validated.model_dump_json(),
-            data=validated.model_dump(),
-        )
-
-    def _fail_retryable(self, name: str, arguments: dict, fault: str, *, safe: bool) -> ToolCallRecord:
-        code = RETRYABLE[fault]
-        if not safe:
-            return self._error(
-                name,
-                arguments,
-                code,
+                RETRYABLE[fault],
                 f"ERROR: {fault} on a side-effect tool. Not retried.",
                 attempts=1,
+                injected_fault=fault,
             )
+
         delays: list[float] = []
-        attempts = self.limits.max_tool_retries + 1
-        for attempt in range(1, attempts):
-            delay = self.limits.backoff_base_sec * (2 ** (attempt - 1))
-            delays.append(delay)
-            self.sleep_fn(delay)
+        attempts = 0
+        inject_once = fault
+        max_attempts = self.limits.max_tool_retries + 1
+        while attempts < max_attempts:
+            attempts += 1
+            if inject_once:
+                inject_once = None
+                if safe and attempts < max_attempts:
+                    delay = self.limits.backoff_base_sec * (2 ** len(delays))
+                    delays.append(delay)
+                    self.sleep_fn(delay)
+                    continue
+                return self._error(
+                    name,
+                    clean,
+                    RETRYABLE[fault or "timeout"],
+                    f"ERROR: service unavailable after {attempts} attempts ({fault}) with backoff. "
+                    "Do not invent the result.",
+                    attempts=attempts,
+                    backoff_sec=delays,
+                    injected_fault=fault,
+                )
+            try:
+                raw = self._call_with_timeout(lambda: self._dispatch(name, clean, approved=True))
+            except (TimeoutError, FuturesTimeout):
+                if safe and attempts < max_attempts:
+                    delay = self.limits.backoff_base_sec * (2 ** len(delays))
+                    delays.append(delay)
+                    self.sleep_fn(delay)
+                    continue
+                return self._error(
+                    name,
+                    clean,
+                    "timeout",
+                    f"ERROR: service unavailable after {attempts} attempts (timeout) with backoff. "
+                    "Do not invent the result.",
+                    attempts=attempts,
+                    backoff_sec=delays,
+                    injected_fault=fault,
+                )
+            except PermissionError as exc:
+                return self._error(name, clean, "unauthorized", f"ERROR: {exc}", attempts=attempts)
+            except (UnsafeExpression, ZeroDivisionError, ValueError) as exc:
+                return self._error(name, clean, "tool_exception", f"ERROR: {exc}", attempts=attempts)
+
+            mutated = raw
+            if "schema" in self.faults and isinstance(raw, dict):
+                mutated = dict(raw)
+                mutated.pop("status", None)
+                mutated["state"] = "renamed"
+            try:
+                validated = OUTPUT_MODELS[name].model_validate(mutated)
+            except ValidationError as exc:
+                return self._error(
+                    name,
+                    clean,
+                    "schema",
+                    "ERROR: tool output failed schema validation: required field 'status' is missing or was renamed. "
+                    "The value was not accepted.",
+                    attempts=attempts,
+                    backoff_sec=delays,
+                    data=mutated if isinstance(mutated, dict) else None,
+                    schema_error=exc.errors()[0]["msg"] if exc.errors() else str(exc),
+                    injected_fault=fault,
+                )
+            return ToolCallRecord(
+                name=name,
+                arguments=clean,
+                ok=True,
+                attempts=attempts,
+                backoff_sec=delays,
+                text=validated.model_dump_json(),
+                data=validated.model_dump(),
+                injected_fault=fault,
+            )
         return self._error(
             name,
-            arguments,
-            code,
-            f"ERROR: service unavailable after {attempts} attempts ({fault}) with backoff. Do not invent the result.",
+            clean,
+            RETRYABLE.get(fault or "", "timeout"),
+            "ERROR: service unavailable after retries with backoff. Do not invent the result.",
             attempts=attempts,
             backoff_sec=delays,
+            injected_fault=fault,
         )
 
     def _call_with_timeout(self, fn: Callable[[], dict]) -> dict:
@@ -188,6 +219,7 @@ class ToolRuntime:
         backoff_sec: list[float] | None = None,
         data: dict | None = None,
         schema_error: str | None = None,
+        injected_fault: str | None = None,
     ) -> ToolCallRecord:
         return ToolCallRecord(
             name=name,
@@ -199,4 +231,5 @@ class ToolRuntime:
             text=text,
             data=data,
             schema_error=schema_error,
+            injected_fault=injected_fault,
         )
