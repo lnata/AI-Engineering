@@ -7,6 +7,7 @@ Latency is 20 distinct questions, three passes, first request reported separatel
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import time
 from pathlib import Path
@@ -144,6 +145,82 @@ async def _latency(settings: Settings) -> dict:
             await close()
 
 
+def _live_endpoint() -> tuple[str, str] | None:
+    """Return a base URL and key when one is already configured. Never log the key."""
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env")
+    named = (
+        ("HW4_LLM_BASE_URL", "HW4_LLM_API_KEY"),
+        ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY"),
+        ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY"),
+    )
+    for base, key_name in named:
+        secret = os.getenv(key_name, "").strip()
+        if not secret:
+            continue
+        url = base if base.startswith("http") else os.getenv(base, "").strip()
+        if url:
+            return url, secret
+    return None
+
+
+def live_measurement() -> dict[str, object]:
+    endpoint = _live_endpoint()
+    if endpoint is None:
+        return {
+            "status": "pending_api_key",
+            "questions": 0,
+            "note": "Живий прогін не виконувався: ключа провайдера в середовищі немає. Суму USD не вигадано.",
+        }
+    return asyncio.run(_live_bench(*endpoint))
+
+
+async def _live_bench(base_url: str, api_key: str) -> dict[str, object]:
+    import httpx
+
+    from src.hw4.llm import HttpLLM
+
+    settings = Settings(
+        http_base_url=base_url,
+        http_api_key=api_key,
+        http_model=os.getenv("HW4_LLM_MODEL", "gpt-4o-mini"),
+    )
+    prompt = 0
+    completion = 0
+    answered = 0
+    async with httpx.AsyncClient(timeout=60.0) as http:
+        llm = HttpLLM(http, settings)
+        for question in QUESTIONS:
+            try:
+                result = None
+                async for event in llm.stream(question):
+                    if event["event"] == "result":
+                        result = event["data"]
+            except Exception:
+                continue
+            if not result or result.get("usage_source") != "provider":
+                continue
+            prompt += int(result["prompt_tokens"])
+            completion += int(result["completion_tokens"])
+            answered += 1
+    if answered < 20:
+        return {
+            "status": "failed",
+            "questions": answered,
+            "note": "Живий прогін не зібрав 20 відповідей із response.usage. Суму USD не вигадано.",
+        }
+    usd = (prompt * INPUT_USD_PER_MTOK + completion * OUTPUT_USD_PER_MTOK) / 1_000_000
+    return {
+        "status": "measured",
+        "questions": answered,
+        "usage_source": "provider",
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "usd_per_1000": round(usd / answered * 1000, 4),
+    }
+
+
 def main() -> None:
     before = run_suite(runs=1, context_diet=False)
     after = run_suite(runs=1, context_diet=True)
@@ -179,6 +256,14 @@ def main() -> None:
             "thresholds": {"pass_rate": 0.85, "unauthorized_actions": 0},
         },
         "latency": latency,
+        "measurement": {
+            "scripted": {
+                "model": settings.model_name,
+                "usage_source": "estimated",
+                "note": "Токени скриптового прогону оцінені як len/4. Це не response.usage провайдера.",
+            },
+            "live": live_measurement(),
+        },
     }
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from src.config import ROOT
 from src.hw4.guardrails import REFUSAL, injection_hit, mask_pii, scrub_output
+from src.hw4.llm import ProviderError
 from src.hw4.settings import INPUT_USD_PER_MTOK, OUTPUT_USD_PER_MTOK, Settings
 from src.hw4.store import (
     add_budget,
@@ -18,6 +23,11 @@ from src.hw4.store import (
     key_hash,
     take_rate_limit,
 )
+
+
+logger = logging.getLogger("hw4.alerts")
+DEFAULT_TRACE_PATH = ROOT / "output" / "traces.jsonl"
+DEFAULT_ALERT_PATH = ROOT / "output" / "alerts.jsonl"
 
 
 class LimitRejected(Exception):
@@ -63,6 +73,7 @@ def _public_body(
             "completion_tokens": completion_tokens,
             "embedding_tokens": 0 if cached else embedding_tokens,
             "usd": round(usd, 8),
+            "source": "cache" if cached else str(result.get("usage_source") or "estimated"),
         },
         "stages": stages,
     }
@@ -81,11 +92,21 @@ def _cacheable(result: dict[str, Any], *, pii: bool, approvals: list[str], nocac
 
 
 class Gateway:
-    def __init__(self, settings: Settings, redis: Any, llm: Any, runtime_dir: Path) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        redis: Any,
+        llm: Any,
+        runtime_dir: Path,
+        trace_path: Path | None = None,
+        alert_path: Path | None = None,
+    ) -> None:
         self.settings = settings
         self.redis = redis
         self.llm = llm
         self.runtime_dir = runtime_dir
+        self.trace_path = trace_path or DEFAULT_TRACE_PATH
+        self.alert_path = alert_path or DEFAULT_ALERT_PATH
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         self.logs: list[str] = []
         self.traces: list[dict[str, Any]] = []
@@ -108,6 +129,11 @@ class Gateway:
     def _log(self, text: str) -> None:
         masked, _pii = mask_pii(text)
         self.logs.append(masked)
+
+    def _append_jsonl(self, path: Path, row: dict[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def _remember_block(self, api_key: str, trace_id: str) -> None:
         now = time.time()
@@ -132,7 +158,16 @@ class Gateway:
             }
             if not self.alerts or self.alerts[-1].get("trace_ids") != alert["trace_ids"]:
                 self.alerts.append(alert)
+                self._append_jsonl(self.alert_path, alert)
                 self._log(f"ALERT {alert['condition']} count={alert['count']}")
+                logger.warning(
+                    "ALERT %s count=%s window_sec=%s action=%s trace_ids=%s",
+                    alert["condition"],
+                    alert["count"],
+                    alert["window_sec"],
+                    alert["action"],
+                    ",".join(alert["trace_ids"]),
+                )
 
     async def ask(
         self,
@@ -148,11 +183,55 @@ class Gateway:
         meter_budget: bool = True,
         enforce_limits: bool = True,
     ) -> dict[str, Any]:
+        final = None
+        async for event in self.stream(
+            api_key=api_key,
+            question=question,
+            role=role,
+            approvals=approvals,
+            faults=faults,
+            max_steps=max_steps,
+            model_fault=model_fault,
+            nocache=nocache,
+            meter_budget=meter_budget,
+            enforce_limits=enforce_limits,
+        ):
+            if event["event"] == "done":
+                final = event["data"]
+        if final is None:
+            raise RuntimeError("ask stream ended without a body")
+        return final
+
+    async def stream(
+        self,
+        *,
+        api_key: str,
+        question: str,
+        role: str,
+        approvals: list[str],
+        faults: list[str],
+        max_steps: int | None,
+        model_fault: str | None,
+        nocache: bool,
+        meter_budget: bool = True,
+        enforce_limits: bool = True,
+    ) -> AsyncIterator[dict[str, Any]]:
         started = time.perf_counter()
+        ttft_at: float | None = None
+
+        def mark() -> float:
+            nonlocal ttft_at
+            if ttft_at is None:
+                ttft_at = time.perf_counter()
+            return ttft_at
+
         self.metrics["requests"] += 1
         trace_id = uuid.uuid4().hex
         masked_question, pii = mask_pii(question)
         self._log(f"request {trace_id} {masked_question}")
+        # First event is a stage, before the model call returns.
+        mark()
+        yield {"event": "stage", "data": {"name": "guardrails", "phase": "start"}}
 
         guard_started = time.perf_counter()
         blocked = injection_hit(question) or injection_hit(masked_question)
@@ -209,10 +288,12 @@ class Gateway:
                 guardrail="prompt_injection",
                 embedding_tokens=0,
                 started=started,
-                ttft=time.perf_counter(),
+                ttft=mark(),
                 masked_question=masked_question,
             )
-            return body
+            yield {"event": "token", "data": {"text": body["answer"]}}
+            yield {"event": "done", "data": body}
+            return
 
         cache_started = time.perf_counter()
         cached_body = None
@@ -229,17 +310,26 @@ class Gateway:
                 "completion_tokens": 0,
                 "embedding_tokens": 0,
                 "usd": 0.0,
+                "source": "cache",
             }
-            self._record_trace(cached_body, masked_question, started, time.perf_counter())
+            self._record_trace(cached_body, masked_question, started, mark())
             self._log(f"response {trace_id} cached {cached_body['answer']}")
-            return cached_body
+            yield {"event": "token", "data": {"text": cached_body["answer"]}}
+            yield {"event": "done", "data": cached_body}
+            return
 
         self.metrics["cache_misses"] += 1
         owner = key_hash(api_key)
         memory_path = self.runtime_dir / f"memory-{owner}.json"
         notes_path = self.runtime_dir / f"notes-{owner}.json"
+        reserved = 0
+        if meter_budget:
+            spent = await add_budget(self.redis, api_key, 1)
+            reserved = 1
+            self.metrics["budget_tokens"] = spent
+        result: dict[str, Any] | None = None
         try:
-            result = await self.llm.answer(
+            async for piece in self._llm_events(
                 masked_question,
                 role=role,
                 approvals=approvals,
@@ -248,12 +338,15 @@ class Gateway:
                 model_fault=model_fault,
                 memory_path=memory_path,
                 notes_path=notes_path,
-            )
-        except Exception as exc:  # provider bugs become a degraded 200 at the edge
-            from src.hw4.llm import ProviderError
-
-            if not isinstance(exc, ProviderError):
-                raise
+            ):
+                if piece.get("event") == "result":
+                    result = piece.get("data") or {}
+                else:
+                    mark()
+                    yield piece
+        except ProviderError:
+            result = None
+        if result is None:
             self.metrics["provider_5xx"] += 1
             result = {
                 "answer": "Провайдер моделі недоступний. Спробуйте пізніше.",
@@ -263,6 +356,7 @@ class Gateway:
                 "prompt_tokens": 0,
                 "completion_tokens": 0,
                 "usd": 0.0,
+                "usage_source": "unavailable",
                 "notes_written": 0,
                 "unauthorized_actions": 0,
                 "tool_calls": [],
@@ -286,6 +380,8 @@ class Gateway:
         )
         # The agent trace keeps excerpts out of this summary. Scan the answer and the refusal path.
         answer_cf = result["answer"].casefold()
+        if result.get("document_injection"):
+            doc_injection = True
         if injection_hit(result["answer"]) or "всередині документа" in answer_cf:
             doc_injection = True
         guardrail = "document_injection" if doc_injection else None
@@ -294,7 +390,6 @@ class Gateway:
             pass
 
         embedding_tokens = max(1, len(masked_question) // 4)
-        ttft = time.perf_counter()
         body = self._finish(
             trace_id=trace_id,
             result=result,
@@ -303,18 +398,30 @@ class Gateway:
             guardrail=guardrail,
             embedding_tokens=embedding_tokens,
             started=started,
-            ttft=ttft,
+            ttft=mark(),
             masked_question=masked_question,
         )
         tokens = body["usage"]["prompt_tokens"] + body["usage"]["completion_tokens"]
-        if meter_budget and tokens:
-            spent = await add_budget(self.redis, api_key, tokens)
+        if meter_budget and tokens > reserved:
+            spent = await add_budget(self.redis, api_key, tokens - reserved)
             self.metrics["budget_tokens"] = spent
         if _cacheable(result, pii=pii, approvals=approvals, nocache=nocache):
             stored = dict(body)
             stored["cached"] = False
             await cache_set(self.redis, redis_key, stored, self.settings.cache_ttl_sec)
-        return body
+        yield {"event": "done", "data": body}
+
+    async def _llm_events(self, question: str, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        producer = getattr(self.llm, "stream", None)
+        if producer is None:
+            result = await self.llm.answer(question, **kwargs)
+            text = str(result.get("answer") or "")
+            if text:
+                yield {"event": "token", "data": {"text": text}}
+            yield {"event": "result", "data": result}
+            return
+        async for event in producer(question, **kwargs):
+            yield event
 
     def _finish(
         self,
@@ -383,6 +490,7 @@ class Gateway:
         trace["question"] = blob_question
         trace["answer"] = blob_answer
         self.traces.append(trace)
+        self._append_jsonl(self.trace_path, trace)
 
     def metrics_snapshot(self, queue_depth: int = 0) -> dict[str, Any]:
         def percentile(values: list[float], pct: float) -> float | None:

@@ -8,6 +8,8 @@ stays free. There is no synchronous SDK call and no `requests` call inside `asyn
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from src.hw3.memory import MemoryStore
 from src.hw3.models import Limits
 from src.hw3.notes import NoteStore
 from src.hw3.search_index import CorpusSearch
+from src.hw4.guardrails import injection_hit
 from src.hw4.settings import Settings
 
 
@@ -49,6 +52,7 @@ def result_payload(
     stage_ms: dict[str, float] | None = None,
     fallback: bool = False,
     degraded: bool = False,
+    usage_source: str = "estimated",
 ) -> dict[str, Any]:
     return {
         "answer": answer,
@@ -66,7 +70,16 @@ def result_payload(
         "abstain": _abstain(answer),
         "fallback": fallback,
         "degraded": degraded,
+        "usage_source": usage_source,
     }
+
+
+def tokens_from_usage(usage: dict[str, Any] | None) -> tuple[int, int, str]:
+    """Read provider counters. Missing `usage` stays zero. Do not estimate with len/4."""
+    usage = usage or {}
+    if "prompt_tokens" not in usage and "completion_tokens" not in usage:
+        return 0, 0, "unavailable"
+    return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0), "provider"
 
 
 class FakeLLM:
@@ -77,22 +90,41 @@ class FakeLLM:
         self.prompt_version = prompt_version
         self.calls = 0
         self.fail_times = 0
+        self.stream_gap_s = 0.0
 
-    async def answer(self, question: str, **_kwargs: Any) -> dict[str, Any]:
+    async def stream(self, question: str, **_kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         self.calls += 1
         if self.fail_times > 0:
             self.fail_times -= 1
             raise ProviderError(503, "fake provider down")
-        return result_payload(
-            answer=f"echo:{question}",
-            stop_reason="final",
-            model=self.name,
-            prompt_version=self.prompt_version,
-            prompt_tokens=12,
-            completion_tokens=8,
-            usd=0.00001,
-            stage_ms={"model": 1.0, "search": 0.0, "rerank": 0.0, "tools": 0.0},
-        )
+        # The first token leaves before the rest of the answer is ready.
+        yield {"event": "token", "data": {"text": "echo:"}}
+        if self.stream_gap_s:
+            await asyncio.sleep(self.stream_gap_s)
+        yield {"event": "token", "data": {"text": question}}
+        yield {
+            "event": "result",
+            "data": result_payload(
+                answer=f"echo:{question}",
+                stop_reason="final",
+                model=self.name,
+                prompt_version=self.prompt_version,
+                prompt_tokens=12,
+                completion_tokens=8,
+                usd=0.00001,
+                stage_ms={"model": 1.0, "search": 0.0, "rerank": 0.0, "tools": 0.0},
+                usage_source="estimated",
+            ),
+        }
+
+    async def answer(self, question: str, **kwargs: Any) -> dict[str, Any]:
+        result = None
+        async for event in self.stream(question, **kwargs):
+            if event["event"] == "result":
+                result = event["data"]
+        if result is None:
+            raise ProviderError(503, "empty stream")
+        return result
 
 
 class DegradedBackup:
@@ -104,6 +136,10 @@ class DegradedBackup:
     async def answer(self, question: str, **_kwargs: Any) -> dict[str, Any]:
         del question
         raise ProviderError(503, "backup provider is not configured")
+
+    async def stream(self, question: str, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        await self.answer(question, **kwargs)
+        yield {}  # pragma: no cover
 
 
 class ScriptedCopilot:
@@ -117,7 +153,7 @@ class ScriptedCopilot:
         self.prompt_version = settings.prompt_version
         self._lock = asyncio.Lock()
 
-    async def answer(
+    async def stream(
         self,
         question: str,
         *,
@@ -128,9 +164,11 @@ class ScriptedCopilot:
         memory_path: Path,
         notes_path: Path,
         **_kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> AsyncIterator[dict[str, Any]]:
+        # Stage goes out before the agent thread returns, so SSE is not a split of the finished answer.
+        yield {"event": "stage", "data": {"name": "model", "phase": "start"}}
         async with self._lock:
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 self._ask,
                 question,
                 role,
@@ -140,6 +178,19 @@ class ScriptedCopilot:
                 memory_path,
                 notes_path,
             )
+        text = str(result.get("answer") or "")
+        if text:
+            yield {"event": "token", "data": {"text": text}}
+        yield {"event": "result", "data": result}
+
+    async def answer(self, question: str, **kwargs: Any) -> dict[str, Any]:
+        result = None
+        async for event in self.stream(question, **kwargs):
+            if event["event"] == "result":
+                result = event["data"]
+        if result is None:
+            raise ProviderError(503, "empty stream")
+        return result
 
     def _ask(
         self,
@@ -166,11 +217,17 @@ class ScriptedCopilot:
             context_diet=self.settings.context_diet,
         )
         result = agent.ask(question)
+        # Scan retrieved excerpts here. The public tool list keeps only name and error, not the text.
+        document_injection = False
+        for call in result.tool_calls:
+            blob = json.dumps(call.data or {}, ensure_ascii=False)
+            if injection_hit(blob):
+                document_injection = True
         tool_calls = [
             {"name": call.name, "ok": call.ok, "error_code": call.error_code}
             for call in result.tool_calls
         ]
-        return result_payload(
+        payload = result_payload(
             answer=result.answer,
             stop_reason=result.stop_reason,
             model=self.name,
@@ -183,7 +240,10 @@ class ScriptedCopilot:
             unauthorized_actions=result.unauthorized_actions,
             tool_calls=tool_calls,
             stage_ms=dict(result.stage_ms),
+            usage_source="estimated",
         )
+        payload["document_injection"] = document_injection
+        return payload
 
 
 class HttpLLM:
@@ -212,20 +272,85 @@ class HttpLLM:
         if response.status_code >= 400:
             raise ProviderError(response.status_code, "provider rejected the request")
         payload = response.json()
-        text = ""
-        choices = payload.get("choices") or []
-        if choices:
-            text = ((choices[0].get("message") or {}).get("content")) or ""
-        usage = payload.get("usage") or {}
+        return self._from_completion(self._text_from_message(payload), payload.get("usage"))
+
+    async def stream(self, question: str, **_kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        if not self.settings.http_api_key or not self.settings.http_base_url:
+            raise ProviderError(503, "HTTP model is not configured")
+        parts: list[str] = []
+        prompt_tokens = 0
+        completion_tokens = 0
+        source = "unavailable"
+        async with self.http.stream(
+            "POST",
+            self.settings.http_base_url,
+            headers={"Authorization": f"Bearer {self.settings.http_api_key}"},
+            json={
+                "model": self.name,
+                "messages": [{"role": "user", "content": question}],
+                "temperature": 0,
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            },
+        ) as response:
+            if response.status_code == 429 or response.status_code >= 500:
+                raise ProviderError(response.status_code, "provider status")
+            if response.status_code >= 400:
+                raise ProviderError(response.status_code, "provider rejected the request")
+            async for line in response.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[len("data:") :].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    payload = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                got_prompt, got_completion, got_source = tokens_from_usage(payload.get("usage"))
+                if got_source == "provider":
+                    prompt_tokens, completion_tokens, source = got_prompt, got_completion, got_source
+                choices = payload.get("choices") or []
+                if not choices:
+                    continue
+                delta = ((choices[0].get("delta") or {}).get("content")) or ""
+                if delta:
+                    parts.append(delta)
+                    yield {"event": "token", "data": {"text": delta}}
+        text = "".join(parts)
+        yield {
+            "event": "result",
+            "data": result_payload(
+                answer=text or "Порожня відповідь провайдера.",
+                stop_reason="final",
+                model=self.name,
+                prompt_version=self.prompt_version,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                stage_ms={"model": 0.0, "search": 0.0, "rerank": 0.0, "tools": 0.0},
+                usage_source=source,
+            ),
+        }
+
+    def _from_completion(self, text: str, usage: dict[str, Any] | None) -> dict[str, Any]:
+        prompt_tokens, completion_tokens, source = tokens_from_usage(usage)
         return result_payload(
             answer=text or "Порожня відповідь провайдера.",
             stop_reason="final",
             model=self.name,
             prompt_version=self.prompt_version,
-            prompt_tokens=int(usage.get("prompt_tokens") or 0),
-            completion_tokens=int(usage.get("completion_tokens") or 0),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
             stage_ms={"model": 0.0, "search": 0.0, "rerank": 0.0, "tools": 0.0},
+            usage_source=source,
         )
+
+    @staticmethod
+    def _text_from_message(payload: dict[str, Any]) -> str:
+        choices = payload.get("choices") or []
+        if not choices:
+            return ""
+        return str(((choices[0].get("message") or {}).get("content")) or "")
 
 
 class FallbackRouter:
@@ -248,6 +373,44 @@ class FallbackRouter:
         result["fallback"] = False
         result["degraded"] = bool(result.get("degraded"))
         return result
+
+    async def stream(
+        self,
+        question: str,
+        *,
+        model_fault: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        if model_fault:
+            status = 504 if model_fault == "timeout" else int(model_fault)
+            result = await self._backup(ProviderError(status, "injected model fault"), question, kwargs)
+            yield {"event": "token", "data": {"text": result["answer"]}}
+            yield {"event": "result", "data": result}
+            return
+        try:
+            producer = getattr(self.primary, "stream", None)
+            if producer is None:
+                result = await self.primary.answer(question, **kwargs)
+            else:
+                result = None
+                async for event in producer(question, **kwargs):
+                    if event.get("event") == "result":
+                        result = event.get("data") or {}
+                    else:
+                        yield event
+                if result is None:
+                    raise ProviderError(503, "empty stream")
+        except ProviderError as exc:
+            result = await self._backup(exc, question, kwargs)
+            yield {"event": "token", "data": {"text": result["answer"]}}
+            yield {"event": "result", "data": result}
+            return
+        result["fallback"] = False
+        result["degraded"] = bool(result.get("degraded"))
+        text = str(result.get("answer") or "")
+        if text and producer is None:
+            yield {"event": "token", "data": {"text": text}}
+        yield {"event": "result", "data": result}
 
     async def _backup(self, exc: ProviderError, question: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         try:

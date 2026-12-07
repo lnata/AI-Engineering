@@ -26,6 +26,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Build chunks from raw documents
+        run: python -m src.hw2.ingest
+
       - name: HW4 and HW3 tests
         env:
           HW4_REDIS: memory

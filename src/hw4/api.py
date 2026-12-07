@@ -53,6 +53,7 @@ class UsageOut(BaseModel):
     completion_tokens: int
     embedding_tokens: int
     usd: float
+    source: str = "estimated"
 
 
 class StageOut(BaseModel):
@@ -172,21 +173,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         x_model_fault: str | None = Header(default=None),
     ) -> StreamingResponse:
         gateway.llm = llm
-        async def events():
-            try:
-                result = await _ask_out(gateway, api_key, body, x_faults, x_model_fault)
-            except HTTPException as exc:
-                payload = json.dumps({"message": exc.detail}, ensure_ascii=False)
-                yield _sse("error", payload)
-                return
-            words = result.answer.split(" ")
-            for index, word in enumerate(words):
-                piece = word if index == len(words) - 1 else word + " "
-                yield _sse("token", json.dumps({"text": piece}, ensure_ascii=False))
-                await asyncio.sleep(0)
-            yield _sse("done", result.model_dump_json())
 
-        return StreamingResponse(events(), media_type="text/event-stream")
+        async def events():
+            faults = [item.strip() for item in (x_faults or "").split(",") if item.strip()]
+            try:
+                async for piece in gateway.stream(
+                    api_key=api_key,
+                    question=body.question,
+                    role=body.role,
+                    approvals=list(body.approvals),
+                    faults=faults,
+                    max_steps=body.max_steps,
+                    model_fault=x_model_fault,
+                    nocache=body.nocache,
+                ):
+                    if piece["event"] == "done":
+                        payload = AskOut.model_validate(piece["data"]).model_dump_json()
+                    else:
+                        payload = json.dumps(piece["data"], ensure_ascii=False)
+                    yield _sse(piece["event"], payload)
+                    await asyncio.sleep(0)
+            except LimitRejected as exc:
+                message = "Too many requests" if exc.reason == "rate" else "Daily token budget exceeded"
+                yield _sse("error", json.dumps({"message": message}, ensure_ascii=False))
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/v1/jobs", status_code=202, response_model=JobCreated)
     async def create_job(

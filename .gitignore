@@ -12,5 +12,8 @@ data/hw2_index/qdrant/
 data/hw3/runtime/
 data/hw4/
 .cache/
+output/
+data/hw2_corpus/chunks.jsonl
+results/
 
 

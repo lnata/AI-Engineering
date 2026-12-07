@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from src.hw4.api import create_app, get_llm
 from src.hw4.guardrails import injection_hit, ipn_checksum_ok, mask_pii
-from src.hw4.llm import FallbackRouter, ProviderError, result_payload
+from src.hw4.llm import FakeLLM, FallbackRouter, HttpLLM, ProviderError, result_payload, tokens_from_usage
+from src.hw4.service import Gateway
 from src.hw4.settings import Settings
 from src.hw4.store import cache_key, create_redis, read_job, recover_running_jobs, take_rate_limit
 
@@ -142,7 +144,113 @@ def test_sse_emits_token_and_done() -> None:
             body = response.read().decode()
         assert "event: token" in body
         assert "event: done" in body
+        assert "event: stage" in body
         assert "echo:коротке питання" in body
+
+
+def test_sse_first_event_arrives_before_the_ask_finishes() -> None:
+    with _client() as client:
+        client.app.state.llm.stream_gap_s = 0.4
+        client.app.state.gateway.llm = client.app.state.llm
+        started = time.perf_counter()
+        first = None
+        with client.stream("POST", "/v1/ask/stream", headers=HEADERS, json={"question": "повільно"}) as response:
+            assert response.status_code == 200
+            blob = bytearray()
+            for chunk in response.iter_bytes():
+                if first is None and chunk:
+                    first = time.perf_counter() - started
+                blob.extend(chunk)
+            total = time.perf_counter() - started
+        assert first is not None
+        assert first < total - 0.2
+        text = blob.decode()
+        assert text.index("event: stage") < text.index("event: done")
+        assert "echo:повільно" in text
+
+
+def test_ttft_is_the_first_stage_not_the_end_of_the_model_call() -> None:
+    with _client() as client:
+        client.app.state.llm.stream_gap_s = 0.35
+        client.app.state.gateway.llm = client.app.state.llm
+        started = time.perf_counter()
+        response = client.post("/v1/ask", headers=HEADERS, json={"question": "повільний json"})
+        elapsed = time.perf_counter() - started
+        assert response.status_code == 200
+        trace = client.app.state.gateway.traces[-1]
+        assert trace["ttft_ms"] < 150
+        assert elapsed > 0.3
+        assert trace["e2e_ms"] > trace["ttft_ms"] + 150
+
+
+def test_trace_jsonl_survives_a_new_gateway(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        settings = _settings()
+        redis = create_redis(settings)
+        traces = tmp_path / "traces.jsonl"
+        alerts = tmp_path / "alerts.jsonl"
+        runtime = tmp_path / "runtime"
+        first = Gateway(settings, redis, FakeLLM(), runtime, trace_path=traces, alert_path=alerts)
+        body = await first.ask(
+            api_key="test-key",
+            question="де лежить trace",
+            role="analytics",
+            approvals=[],
+            faults=[],
+            max_steps=None,
+            model_fault=None,
+            nocache=True,
+        )
+        second = Gateway(settings, redis, FakeLLM(), runtime, trace_path=traces, alert_path=alerts)
+        assert second.traces == []
+        stored = json.loads(traces.read_text(encoding="utf-8").strip().splitlines()[-1])
+        assert stored["trace_id"] == body["trace_id"]
+        assert stored["stages"]
+        assert "prompt_tokens" in stored["tokens"]
+        assert "usd" in stored
+
+    asyncio.run(scenario())
+
+
+def test_provider_usage_is_not_a_length_estimate() -> None:
+    prompt, completion, source = tokens_from_usage({"prompt_tokens": 15, "completion_tokens": 4})
+    assert (prompt, completion, source) == (15, 4, "provider")
+    assert tokens_from_usage({}) == (0, 0, "unavailable")
+    assert tokens_from_usage(None) == (0, 0, "unavailable")
+
+    class _Lines:
+        status_code = 200
+
+        async def __aenter__(self) -> "_Lines":
+            return self
+
+        async def __aexit__(self, *_args: object) -> bool:
+            return False
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"При"}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"віт"}}],"usage":{"prompt_tokens":15,"completion_tokens":4}}'
+            yield "data: [DONE]"
+
+    class _Http:
+        def stream(self, *_args: object, **_kwargs: object) -> _Lines:
+            return _Lines()
+
+    async def read() -> dict:
+        settings = _settings(http_base_url="http://llm.local/v1/chat/completions", http_api_key="present")
+        llm = HttpLLM(_Http(), settings)  # type: ignore[arg-type]
+        result = None
+        async for event in llm.stream("довге питання " * 40):
+            if event["event"] == "result":
+                result = event["data"]
+        assert result is not None
+        return result
+
+    result = asyncio.run(read())
+    assert result["answer"] == "Привіт"
+    assert result["prompt_tokens"] == 15
+    assert result["completion_tokens"] == 4
+    assert result["usage_source"] == "provider"
 
 
 def test_background_job_returns_202_and_finishes() -> None:
@@ -343,6 +451,11 @@ def test_benchmark_artifact_has_the_required_shape() -> None:
         assert name in payload["latency"]["stages_ms_mean"]
     assert payload["latency"]["usage_per_1000"]["embedding_usd"] == 0.0
     assert payload["latency"]["usage_per_1000"]["judge_usd"] == 0.0
+    assert payload["measurement"]["scripted"]["usage_source"] == "estimated"
+    live = payload["measurement"]["live"]
+    if live["status"] == "pending_api_key":
+        assert "usd_per_1000" not in live
+        assert live["questions"] == 0
 
 
 def test_context_diet_cuts_cost_and_keeps_hw3_answers() -> None:

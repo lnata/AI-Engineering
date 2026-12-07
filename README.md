@@ -89,7 +89,21 @@ flowchart LR
 
 ### Алерт
 
-Умова: щонайменше 3 блоки prompt injection за 5 хвилин на одному ключі. Кому: черговий аналітик, запис у списку `GET /v1/metrics` (`alerts`) і рядок `ALERT` у логах процесу. Що робити: відкрити `trace_id`, не послаблювати guard. Якщо фраза прийшла з документа корпусу, прибрати її з джерела. Якщо її шле клієнт, відкликати його API-ключ. Спрацювання перевіряє тест `test_three_injection_blocks_raise_an_actionable_alert`.
+Умова: щонайменше 3 блоки prompt injection за 5 хвилин на одному ключі. Кому: черговий аналітик, запис у списку `GET /v1/metrics` (`alerts`), файл `output/alerts.jsonl` і WARNING-лог з полем `action`. Що робити: відкрити `trace_id`, не послаблювати guard. Якщо фраза прийшла з документа корпусу, прибрати її з джерела. Якщо її шле клієнт, відкликати його API-ключ. Спрацювання перевіряє тест `test_three_injection_blocks_raise_an_actionable_alert`.
+
+### Треси після рестарту процесу
+
+Кожен запит дописує рядок у `output/traces.jsonl`: `trace_id`, етапи, токени, `usd`. Алерт дописує рядок у `output/alerts.jsonl`. Каталог `output/` у `.gitignore`, у git його немає. Після рестарту список у пам'яті порожній, а рядок у файлі лишається. Новий процес читає той самий шлях. Перевірка: `test_trace_jsonl_survives_a_new_gateway`.
+
+### Корпус без повного тексту в git
+
+У репозиторії лежать сирі файли `data/hw2_corpus/raw` і тікети `data/raw`. Повний текст чанків `data/hw2_corpus/chunks.jsonl` і каталог прогонів `results/` у git не входять. Збірка локальна і в CI, до тестів:
+
+```bash
+python -m src.hw2.ingest
+```
+
+Команда читає лише `raw/` і пише `chunks.jsonl` на диск. Модель для цього не викликається.
 
 ### Ліміти агента через API
 
@@ -278,7 +292,7 @@ data/hw2_corpus/raw/ (PDF/DOCX/HTML/MD) + data/raw/BUGS-41..53.json + data/refer
   → src/hw2/comparison.py   (кількісне порівняння з fixed-size baseline → chunking_comparison.json)
 ```
 
-Кожен чанк у `data/hw2_corpus/chunks.jsonl` містить усі 5 обов'язкових полів рубрики (`source`, `title`, `section`, `date`, `version`, `doc_hash`) плюс додаткові поля для фільтрації у Кроці 2 (`chunk_id`, `doc_type`, `format`, `report_id`, `is_latest`, `token_count`).
+Кожен чанк у `data/hw2_corpus/chunks.jsonl` містить усі 5 обов'язкових полів рубрики (`source`, `title`, `section`, `date`, `version`, `doc_hash`) плюс додаткові поля для фільтрації у Кроці 2 (`chunk_id`, `doc_type`, `format`, `report_id`, `is_latest`, `token_count`). Сам файл збирається командою `python -m src.hw2.ingest` з `data/hw2_corpus/raw` і в git не зберігається.
 
 ### Обґрунтування стратегії chunking та порівняння з Fixed-Size
 
