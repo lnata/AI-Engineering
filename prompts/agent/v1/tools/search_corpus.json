@@ -1,0 +1,16 @@
+{
+  "name": "search_corpus",
+  "version": "v1",
+  "side_effect": false,
+  "safe_to_retry": true,
+  "description": "Шукати в корпусі HW2 (спеки, регламенти, runbooks, тікети BUGS-41..53) плюс додатки HW3. Викликай для правила, формули, файлу звіту, версії політики, деплою, хотфікса і питання «чи можна викатувати на прод», навіть якщо в питанні немає коду документа: для хотфікса шукай POL-DEP-001. Не викликай для привітання, для арифметики і для статусу одного тікета (для статусу є lookup_ticket). Не викликай, щоб обійти 403 і не викликай замість нотатки, якщо користувач просить записати коментар без номера BUGS. Повертає hit_count і hits: source, section, version, date, is_latest, excerpt. Пошук гібридний: BM25 + hash embedding + RRF.",
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["query"],
+    "properties": {
+      "query": {"type": "string", "minLength": 2, "description": "Самостійний пошуковий запит, без займенників «той» чи «this»."},
+      "top_k": {"type": "integer", "minimum": 1, "maximum": 8, "default": 5, "description": "Скільки чанків повернути."}
+    }
+  }
+}

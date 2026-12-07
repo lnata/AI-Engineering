@@ -184,18 +184,14 @@ def test_cloud_llm_429_503_retry_backoff_disk_cache_and_gemini_model_env(tmp_pat
     assert resolve_gemini_model(None, env_var="HW2_RAG_MODEL") == "gemini-2.5-flash"
 
 
-def test_main_cli_defaults_to_hw2_and_guards_hw2_llm_without_key(monkeypatch):
+def test_main_cli_defaults_to_hw3_and_guards_hw2_llm_without_key(monkeypatch):
     import main as root_main
 
-    called: list[tuple[str, bool]] = []
-    monkeypatch.setattr(
-        root_main,
-        "_run_hw2_pipeline",
-        lambda *, require_cloud, prompt_version: called.append((prompt_version, require_cloud)),
-    )
+    called: list[str] = []
+    monkeypatch.setattr(root_main, "_run_hw3_pipeline", lambda: called.append("hw3"))
     monkeypatch.setattr(sys, "argv", ["main.py"])
     root_main.main()
-    assert called == [("v2", False)]
+    assert called == ["hw3"]
 
     # --hw2-llm without API keys raises clear RuntimeError via resolve_cloud_provider
     for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):

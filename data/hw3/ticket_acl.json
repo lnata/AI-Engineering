@@ -1,0 +1,13 @@
+{
+  "default_group": "analytics",
+  "tickets": {
+    "BUGS-47": "finance",
+    "BUGS-49": "finance"
+  },
+  "role_grants": {
+    "analytics": ["analytics", "all"],
+    "finance": ["analytics", "finance", "all"],
+    "report_dev": ["analytics", "all"],
+    "data_pull": ["analytics", "all"]
+  }
+}

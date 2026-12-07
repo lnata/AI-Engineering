@@ -1,0 +1,33 @@
+name: HW3 Agent Gate
+
+on:
+  push:
+    branches: ["hw3"]
+  pull_request:
+    branches: ["hw2"]
+
+jobs:
+  agent-gate:
+    name: HW3 pytest and task gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: HW3 unit tests and 22-task gate
+        run: python -m pytest tests/test_hw3_agent.py -q
+
+      - name: Three-run HW3 eval
+        run: python -m evals.run_hw3

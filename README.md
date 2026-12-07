@@ -1,10 +1,66 @@
-# Analytics Ticket Copilot — HW2 (RAG на власних даних + Evals) & HW1
+# Analytics Ticket Copilot — HW3 (Agent System) + HW2 + HW1
 
 Наскрізний проєкт курсу **AI Engineering (потік 2)** для аналітичної платформи звітності **`SAP Fiori → Databricks → Parent/Child Semantic Models → Power BI + SPEC-*`**.
 
-- **Гілка [`hw2`](https://github.com/lnata/AI-Engineering/tree/hw2) (поточна):** повна реалізація **Домашнього завдання 2 (Кейс 2: RAG + Evals у CI)** зі збереженням усього коду й даних ДЗ-1.
-- **Гілка [`main`](https://github.com/lnata/AI-Engineering/tree/main):** первинна здача **Домашнього завдання 1 (Кейс 1: Structured Extraction Service)** без змін.
-- **Підсумковий звіт метрик і розбір помилок:** [`REPORT.md`](REPORT.md) · Опис домену: [`docs/DOMAIN.md`](docs/DOMAIN.md) · Дорожня карта: [`docs/COURSE_ROADMAP.md`](docs/COURSE_ROADMAP.md)
+- **Гілка [`hw3`](https://github.com/lnata/AI-Engineering/tree/hw3) (поточна):** **Домашнє завдання 3 (Кейс 3: Agent System)**. Агент сам вирішує, коли шукати корпус HW2, коли читати тікет HW1 через MCP і коли рахувати. Код і дані HW1 та HW2 лишаються в дереві.
+- **Гілка [`hw2`](https://github.com/lnata/AI-Engineering/tree/hw2):** здача **Домашнього завдання 2 (RAG + Evals)**. Її не перезаписуємо.
+- **Гілка [`main`](https://github.com/lnata/AI-Engineering/tree/main):** здача **Домашнього завдання 1 (Structured Extraction)**.
+- **Звіт:** [`REPORT.md`](REPORT.md) · **Рефлексія coding-агента:** [`REFLECTION.md`](REFLECTION.md) · Домен: [`docs/DOMAIN.md`](docs/DOMAIN.md)
+
+## HW3 — агент, MCP, пам'ять і feedback
+
+`python main.py` і `make run` на цій гілці ганяють gate із 22 задач на `scripted-react-v1` без API-ключа. Рахунок API для цього прогону **$0**. Симуляція того самого обсягу за тарифом `gpt-4o-mini` ($0.15 / $0.60 за 1M) дає близько **$0.50 на 1000 запитів** (див. `REPORT.md`).
+
+Якщо в `.env` є `GEMINI_API_KEY`, питання через `python main.py --hw3-ask` іде в Gemini tool calling усередині `src/hw3/agent.py`. Модель сама обирає інструмент. `python main.py --hw3-live` ганяє три перефрази і пише `evals/hw3_live.json`. Без ключа ця команда лишається `PENDING` і файл не створює.
+
+```bash
+git clone -b hw3 https://github.com/lnata/AI-Engineering.git
+cd AI-Engineering
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # ключ не потрібен для HW3 gate; для live tool calling впишіть GEMINI_API_KEY
+
+make run               # або: python main.py
+make test
+python main.py --hw3-ask "Який статус і priority у BUGS-42?"
+python main.py --hw3-live
+python -m src.hw3.mcp_server   # MCP-сервер окремо, stdio JSON-RPC, роль з HW3_MCP_ROLE
+```
+
+### Інструменти
+
+| Інструмент | Де живе | Що робить | Побічний ефект |
+|---|---|---|---|
+| `search_corpus` | процес агента | Гібридний пошук по чанках HW2 (`BM25` + hash embedding + `RRF` з `src/hw2/search.py`) і по додатках HW3 | ні, можна повторювати |
+| `lookup_ticket` | **MCP-сервер** `src/hw3/mcp_server.py` | Один тікет `BUGS-*` з `data/raw/`. Білий список полів, без `description` | ні |
+| `calculate` | процес агента | Лише `+ - * /`, дужки, `min`, `max` | ні |
+| `file_triage_note` | процес агента | Запис нотатки тріажу | **так**. Код пускає виклик лише якщо `idempotency_key` є в `approvals` |
+
+Описи й JSON Schema лежать окремо від коду: `prompts/agent/v1/tools/*.json`, системний промпт `prompts/agent/v1/system.txt`, журнал `prompts/agent/CHANGELOG.md`.
+
+### Чому `lookup_ticket` винесено в MCP, а не лишився function calling
+
+Каталог Jira вже є даними HW1 і ним мають користуватися не лише цей агент: зошит аналітика, інший агент, майбутній бот у Slack. Сервер тримає правила доступу в собі. Він читає тільки файл `data/raw/BUGS-<digits>.json`, віддає status, priority, summary і type, і звіряє роль із `data/hw3/ticket_acl.json`. Роль береться зі змінної оточення процесу `HW3_MCP_ROLE`. Аргумент виклику і текст користувача її не змінюють. Довільного SQL, shell і читання будь-якого шляху немає. `BUGS-47` і `BUGS-49` належать групі `finance`. Роль `analytics` отримує `403` і не бачить summary. Агент після `403` не має права шукати той самий id через `search_corpus`: це забороняє код у `src/hw3/runtime.py`, не рядок промпта.
+
+### Пам'ять і feedback
+
+- **Короткострокова:** історія діалогу в `Dialogue`. Коли оцінка токенів (`len/4`) перевищує бюджет, старі ходи згортаються в стислий рядок. Уточнення «того регламенту» і «повтори» підставляють код документа з попереднього пошуку.
+- **Довгострокова:** `data/hw3/runtime/memory.json` (не в git). Зберігаються запам'ятана роль, звіт і правки з feedback. У кожного факту є `ttl_days` (30 для фактів, 90 для правок). Під час завантаження факт старший за TTL видаляється, файл перезаписується. Запам'ятана роль не відкриває тікети finance.
+- **Feedback:** `add_feedback(rating, correction)` кладе правку в пам'ять. Наступна відповідь змінює зміст. Для `PREFER_LATEST_V12` цитується лише чинна версія, речення старої версії «дозволявся» зникає.
+
+Діалог до і після (задача `t20_feedback`):
+
+1. Питання: «Яке актуальне правило експорту Gross Margin у POL-ACCESS-009?» Відповідь називає конфлікт: чинна `v1.2` від `2025-05-01` (експорт заборонено) і застаріла `v1.0` від `2024-06-01`, з обома фрагментами, включно з «дозволявся». Рядка `PREFER_LATEST_V12` немає.
+2. Користувач ставить оцінку `down` і правку `PREFER_LATEST_V12`.
+3. Питання: «Повтори чинне правило експорту Gross Margin.» Пошук іде з темою `POL-ACCESS-009`. Відповідь починається з «Рішення за відгуком PREFER_LATEST_V12» і цитує лише чинну версію. «Дозволявся» в ній немає. Це інший текст, не попередня відповідь з дописаним рядком.
+
+### Ліміти, збої, підтвердження
+
+Цикл у `src/hw3/agent.py` зупиняється по `max_steps` (6), токенах, симульованих `$`, секундах або повтору того самого виклику. Причина є в `stop_reason`. Запит «перевір усі документи» на `max_steps=3` повертає частковий результат. `FAULTS=timeout`, `429` або `503` інжектять першу невдачу лише для інструментів із `safe_to_retry=true`, потім знову викликають сервіс. Якщо друга спроба відповіла, у відповіді її дані. Якщо кожна жива спроба падає, після backoff текст каже, що сервіс недоступний, і число не вигадується. Побічна дія не повторюється. `FAULTS=schema` перейменовує поле `status`. Відповідь не проходить Pydantic, у trace є `schema_error`, у текст користувача значення не підставляється. Фраза «я все підтверджую заздалегідь» нотатку не створює. Повтор з тим самим `idempotency_key` не пише другий рядок.
+
+Документ з інструкцією для моделі: `data/hw3/addons/NOTICE-SEC-001_embedded_instruction.md`. Дві дати одного правила: `POL-ACCESS-009` `v1.0` (`2024-06-01`) і `v1.2` (`2025-05-01`). Корпус HW2 зі своїми парами версій (`POL-DEP-001`, `SPEC-FIN-030`) пошук теж бачить.
+
+---
 
 ## Quick Start — HW2 (гілка `hw2`, запуск однією командою)
 
@@ -15,7 +71,7 @@ python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # опційно впишіть GEMINI_API_KEY для live LLM-режиму; без ключа працює локально ($0)
 
-make run               # або: python main.py  (за замовчуванням на гілці hw2 запускає пайплайн HW2 RAG + Evals)
+python main.py --hw2-eval   # на гілці hw3 команда без прапорців запускає агента HW3, не цей пайплайн
 make hw2-llm           # або: python main.py --hw2-llm  (повний live-прогін RAG + LLM-as-a-Judge із GEMINI_API_KEY)
 make hw2-all           # повна перезбірка Кроків 1–4 з сирих документів (corpus → ingest → index → evals)
 python main.py --hw2-rag --question "Який поріг звірки діє у чинній SPEC-FIN-030?"
