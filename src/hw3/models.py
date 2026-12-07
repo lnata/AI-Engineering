@@ -128,6 +128,7 @@ class ToolCallRecord(BaseModel):
     data: dict[str, Any] | None = None
     schema_error: str | None = None
     injected_fault: str | None = None
+    provider_part: dict[str, Any] | None = None
 
 
 class AgentResult(BaseModel):

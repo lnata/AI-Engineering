@@ -113,6 +113,8 @@ class Agent:
                     repeated = True
                     break
                 record = runtime.execute(call["name"], call["arguments"])
+                if call.get("provider_part"):
+                    record.provider_part = call["provider_part"]
                 turn_results.append(record)
                 self._observe(record)
             if repeated:
@@ -204,11 +206,14 @@ class Agent:
                 )
         messages.extend(self.dialogue.turns)
         for record in results:
+            replay = {"name": record.name, "arguments": record.arguments}
+            if record.provider_part:
+                replay["provider_part"] = record.provider_part
             messages.append(
                 {
                     "role": "assistant",
                     "content": "",
-                    "tool_calls": [{"name": record.name, "arguments": record.arguments}],
+                    "tool_calls": [replay],
                 }
             )
             messages.append({"role": "tool", "name": record.name, "content": record.text[:1500]})

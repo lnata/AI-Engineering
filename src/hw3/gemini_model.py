@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from google import genai
@@ -20,6 +21,37 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     return value
+
+
+def capture_function_part(part: Any) -> dict[str, Any]:
+    """JSON-safe copy of a functionCall part, including thought_signature and sibling fields.
+
+    Gemini 3.5 rejects the next request when a replayed functionCall drops thought_signature.
+    """
+    if hasattr(part, "model_dump"):
+        return part.model_dump(mode="json", exclude_none=True)
+    function_call = part.function_call
+    payload: dict[str, Any] = {
+        "function_call": {
+            "name": function_call.name,
+            "args": _plain(getattr(function_call, "args", None) or {}),
+        }
+    }
+    call_id = getattr(function_call, "id", None)
+    if call_id:
+        payload["function_call"]["id"] = call_id
+    will_continue = getattr(function_call, "will_continue", None)
+    if will_continue is not None:
+        payload["function_call"]["will_continue"] = will_continue
+    signature = getattr(part, "thought_signature", None)
+    if isinstance(signature, bytes):
+        payload["thought_signature"] = base64.b64encode(signature).decode("ascii")
+    elif isinstance(signature, str) and signature:
+        payload["thought_signature"] = signature
+    thought = getattr(part, "thought", None)
+    if thought is not None:
+        payload["thought"] = thought
+    return payload
 
 
 def _declarations(tools: list[dict]) -> list[types.Tool] | None:
@@ -85,15 +117,7 @@ class GeminiToolModel:
                 continue
             tool_calls = message.get("tool_calls") or []
             if tool_calls:
-                parts = [
-                    types.Part(
-                        function_call=types.FunctionCall(
-                            name=call["name"],
-                            args=_plain(call.get("arguments") or {}),
-                        )
-                    )
-                    for call in tool_calls
-                ]
+                parts = [self._replay_call(call) for call in tool_calls]
                 contents.append(types.Content(role="model", parts=parts))
                 continue
             if role == "tool":
@@ -132,9 +156,10 @@ class GeminiToolModel:
             if function_call is not None and getattr(function_call, "name", None):
                 calls.append(
                     {
-                        "id": function_call.name,
+                        "id": getattr(function_call, "id", None) or function_call.name,
                         "name": function_call.name,
                         "arguments": _plain(getattr(function_call, "args", None) or {}),
+                        "provider_part": capture_function_part(part),
                     }
                 )
                 continue
@@ -145,6 +170,17 @@ class GeminiToolModel:
         if isinstance(completion_tokens, int) and completion_tokens > 0:
             turn.completion_tokens = completion_tokens
         return turn
+
+    def _replay_call(self, call: dict[str, Any]) -> types.Part:
+        recorded = call.get("provider_part")
+        if recorded:
+            return types.Part.model_validate(recorded)
+        return types.Part(
+            function_call=types.FunctionCall(
+                name=call["name"],
+                args=_plain(call.get("arguments") or {}),
+            )
+        )
 
     def _redact(self, text: str) -> str:
         if self._key and self._key in text:
