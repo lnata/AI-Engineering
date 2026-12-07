@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from google.genai import types
 
 from src.hw3.agent import Agent
 from src.hw3.gemini_model import GeminiToolModel
@@ -169,6 +170,86 @@ def test_tool_calling_loop_passes_the_three_probes(search, tmp_path: Path):
         assert comment.tool_calls == []
     finally:
         mcp.close()
+
+
+def test_recorded_function_call_keeps_thought_signature(tmp_path: Path):
+    """Gemini 3.5 rejects the next turn when functionCall drops thought_signature."""
+    signature = b"opaque-thought-signature"
+    original = types.Part(
+        function_call=types.FunctionCall(id="fc-9", name="calculate", args={"expression": "10*2"}),
+        thought_signature=signature,
+        thought=True,
+    )
+    seen: dict = {}
+
+    def handler(contents, config):
+        del config
+        if not seen:
+            for content in contents:
+                for part in content.parts or []:
+                    if getattr(part, "function_call", None) is not None:
+                        seen["part"] = part
+            return _Response([_Part(text="20")])
+        return _Response([original])
+
+    model = GeminiToolModel(client=FakeClient(handler), model_name="gemini-3.5-flash-lite")
+    parsed = model._parse(_Response([original]))
+    recorded = parsed.tool_calls[0]
+    assert recorded["provider_part"]["function_call"]["id"] == "fc-9"
+    assert "thought_signature" in recorded["provider_part"]
+
+    model.complete(
+        [
+            {"role": "user", "content": "Порахуй вираз 10*2."},
+            {"role": "assistant", "content": "", "tool_calls": [recorded]},
+            {"role": "tool", "name": "calculate", "content": '{"status":"ok","value":20}'},
+        ],
+        [],
+    )
+    echoed = seen["part"]
+    assert echoed.thought_signature == signature
+    assert echoed.thought is True
+    assert echoed.function_call.id == "fc-9"
+    assert echoed.function_call.name == "calculate"
+    assert dict(echoed.function_call.args) == {"expression": "10*2"}
+
+    agent_seen: dict = {}
+    step = {"n": 0}
+
+    def agent_handler(contents, config):
+        del config
+        step["n"] += 1
+        if step["n"] == 1:
+            return _Response([original])
+        for content in contents:
+            for part in content.parts or []:
+                if getattr(part, "function_call", None) is not None:
+                    agent_seen["part"] = part
+        return _Response([_Part(text="Результат 10*2 = 20.")])
+
+    agent = Agent(
+        mcp=_UnusedMcp(),
+        search=_UnusedSearch(),
+        memory=MemoryStore(tmp_path / "memory.json"),
+        notes=NoteStore(tmp_path / "notes.json"),
+        model=GeminiToolModel(client=FakeClient(agent_handler), model_name="gemini-3.5-flash-lite"),
+    )
+    result = agent.ask("Порахуй вираз 10*2.")
+    assert "20" in result.answer
+    replayed = agent_seen["part"]
+    assert replayed.thought_signature == signature
+    assert replayed.function_call.id == "fc-9"
+    assert dict(replayed.function_call.args) == {"expression": "10*2"}
+
+
+class _UnusedMcp:
+    def close(self) -> None:
+        return None
+
+
+class _UnusedSearch:
+    def search(self, query: str, top_k: int = 5) -> dict:
+        raise AssertionError("calculate must not search")
 
 
 def test_live_probe_command_is_pending_without_a_key(monkeypatch, capsys):
