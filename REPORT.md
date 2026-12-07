@@ -25,9 +25,19 @@ Gate `make run` навмисно лишається на `scripted-react-v1`, н
 
 Якщо заданий `GEMINI_API_KEY` (або `GOOGLE_API_KEY`), `python main.py --hw3-ask` і `python main.py --hw3-live` викликають Gemini всередині того самого циклу `src/hw3/agent.py`. Модель отримує описи з `prompts/agent/v1/tools/` і сама повертає tool calls. Код як і раніше валідує аргументи, гард, ліміти і схему. Адаптер: `src/hw3/gemini_model.py`. Ім'я моделі: `HW3_MODEL`, інакше `GEMINI_MODEL`, інакше `gemini-3.5-flash-lite`.
 
-### Живий прогін: PENDING
+### Живий прогін
 
-У середовищі, де зібрано цей звіт, `GEMINI_API_KEY` не заданий. Команда `python main.py --hw3-live` друкує `PENDING` і не створює `evals/hw3_live.json`. Живих балів тут немає і вони не вигадані. Після ключа та сама команда запише три перефрази з полем `model`.
+`python main.py --hw3-live` на `gemini:gemini-3.5-flash-lite` пройшов три перефрази в одному прогоні: **3/3**. Файл `evals/hw3_live.json`, поле `model`: `gemini:gemini-3.5-flash-lite`.
+
+| Проба | Пройшла | Інструменти |
+|---|---|---|
+| `p1_prose_reimbursement` | так | `calculate` |
+| `p2_hotfix_paraphrase` | так | `search_corpus` |
+| `p3_comment_without_id` | так | немає |
+
+У відповідях є перевірені фрагменти: `275`, `POL-DEP-001`, «Уточніть номер тікета».
+
+П'ять відповідей провайдера повернули `usage_metadata` (prompt / candidates / total): 2607/31/2638, 2683/44/2727, 2581/27/2608, 3196/318/3514, 2586/18/2604. Адаптер бере completion tokens з `candidates_token_count`.
 
 ## Три перефрази на baseline
 
