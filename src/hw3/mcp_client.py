@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -13,8 +14,12 @@ from src.hw3.mcp_stdio import read_message, write_message
 
 
 class McpClient:
-    def __init__(self, command: list[str] | None = None) -> None:
+    def __init__(self, command: list[str] | None = None, *, role: str | None = None) -> None:
         cmd = command or [sys.executable, "-m", "src.hw3.mcp_server"]
+        env = os.environ.copy()
+        if role:
+            env["HW3_MCP_ROLE"] = role
+        self.role = role or env.get("HW3_MCP_ROLE", "analytics")
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -24,6 +29,7 @@ class McpClient:
             text=True,
             encoding="utf-8",
             bufsize=1,
+            env=env,
         )
         self._stderr: list[str] = []
         self._drain = threading.Thread(target=self._read_stderr, daemon=True)

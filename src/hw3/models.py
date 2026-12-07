@@ -15,10 +15,11 @@ class SearchArgs(BaseModel):
 
 
 class LookupArgs(BaseModel):
+    """The MCP server takes the role from its own environment, not from this payload."""
+
     model_config = ConfigDict(extra="forbid")
 
     ticket_id: str = Field(pattern=r"^BUGS-\d{1,6}$")
-    caller_role: Literal["analytics", "finance", "report_dev", "data_pull"]
 
 
 class CalculateArgs(BaseModel):
@@ -126,6 +127,7 @@ class ToolCallRecord(BaseModel):
     text: str = ""
     data: dict[str, Any] | None = None
     schema_error: str | None = None
+    injected_fault: str | None = None
 
 
 class AgentResult(BaseModel):

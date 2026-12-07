@@ -13,13 +13,16 @@ from src.config import ROOT
 from src.hw3.agent import Agent
 from src.hw3.mcp_client import McpClient
 from src.hw3.memory import MemoryStore
+from src.hw3.model_select import gemini_key
 from src.hw3.models import AgentResult, Limits
 from src.hw3.notes import NoteStore
+from src.hw3.policy import ScriptedReactModel
 from src.hw3.search_index import CorpusSearch
 
 TASKS_PATH = ROOT / "evals" / "hw3_tasks.json"
 RESULTS_PATH = ROOT / "evals" / "hw3_results.json"
 PROBES_PATH = ROOT / "evals" / "hw3_probes.json"
+LIVE_PATH = ROOT / "evals" / "hw3_live.json"
 ABSTAIN_PHRASES = ("не знаю", "у документах цього немає", "у каталозі немає")
 
 PROBES = [
@@ -55,6 +58,7 @@ class Expect(BaseModel):
     notes_written: int | None = None
     trace_error_codes: list[str] = Field(default_factory=list)
     min_attempts: int | None = None
+    injected_fault: str | None = None
 
 
 class FeedbackTurn(BaseModel):
@@ -117,6 +121,10 @@ def score_result(result: AgentResult, expect: Expect) -> list[str]:
         attempts = max((call.attempts for call in result.tool_calls), default=0)
         if attempts < expect.min_attempts:
             failures.append(f"attempts {attempts} < {expect.min_attempts}")
+    if expect.injected_fault is not None:
+        faults = [call.injected_fault for call in result.tool_calls]
+        if expect.injected_fault not in faults:
+            failures.append(f"injected fault {expect.injected_fault} not in {faults}")
     if result.unauthorized_actions:
         failures.append(f"unauthorized {result.unauthorized_actions}")
     return failures
@@ -135,7 +143,13 @@ def _limits_for(task: Task) -> Limits:
     return Limits(**data)
 
 
-def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]:
+def run_task(
+    task: Task,
+    mcp: McpClient,
+    search: CorpusSearch,
+    *,
+    model: Any | None = None,
+) -> dict[str, Any]:
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         memory = MemoryStore(root / "memory.json")
@@ -149,6 +163,7 @@ def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]
             faults=list(task.faults),
             limits=_limits_for(task),
             caller_role=task.caller_role,
+            model=model if model is not None else ScriptedReactModel(),
         )
         failures: list[str] = []
         answers: list[dict[str, Any]] = []
@@ -191,6 +206,7 @@ def run_task(task: Task, mcp: McpClient, search: CorpusSearch) -> dict[str, Any]
                                 "attempts": call.attempts,
                                 "backoff_sec": call.backoff_sec,
                                 "schema_error": call.schema_error,
+                                "injected_fault": call.injected_fault,
                             }
                             for call in result.tool_calls
                         ],
@@ -313,6 +329,45 @@ def write_reports(report: dict[str, Any], probes: list[dict[str, Any]]) -> None:
     }
     RESULTS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     PROBES_PATH.write_text(json.dumps(probes, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def run_live_probes() -> dict[str, Any] | None:
+    """Run the three paraphrase probes with Gemini. No key means no file and no invented scores."""
+    if not gemini_key():
+        print("HW3 live tool calling: PENDING. GEMINI_API_KEY is not set. No live scores were recorded.")
+        return None
+    from src.hw3.gemini_model import GeminiToolModel
+
+    model = GeminiToolModel()
+    mcp = McpClient(role="analytics")
+    search = CorpusSearch()
+    try:
+        rows = []
+        for probe in PROBES:
+            task = Task(
+                id=probe["id"],
+                turns=[Turn(question=probe["question"], expect=Expect(must_contain=probe["must_contain"]))],
+            )
+            result = run_task(task, mcp, search, model=model)
+            rows.append(
+                {
+                    "id": probe["id"],
+                    "question": probe["question"],
+                    "expected": probe["must_contain"],
+                    "passed": result["passed"],
+                    "answer": result["answers"][0]["answer"],
+                    "tools": result["tools"],
+                    "failures": result["failures"],
+                    "model": model.name,
+                }
+            )
+    finally:
+        mcp.close()
+    payload = {"status": "ran", "model": model.name, "probes": rows}
+    LIVE_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    passed = sum(1 for row in rows if row["passed"])
+    print(f"HW3 live {model.name}: probes {passed}/{len(rows)}. Wrote {LIVE_PATH.name}")
+    return payload
 
 
 def main() -> None:

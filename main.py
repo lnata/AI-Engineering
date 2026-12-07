@@ -74,7 +74,7 @@ def answer_hw3(question: str, *, role: str, approvals: list[str], faults: str) -
         agent.close()
     print(result.answer)
     print(
-        f"\n[stop={result.stop_reason} steps={result.model_calls} "
+        f"\n[model={agent.model.name} stop={result.stop_reason} steps={result.model_calls} "
         f"tools={','.join(call.name for call in result.tool_calls) or '-'} "
         f"notes={result.notes_written} simulated_usd={result.usd_simulated}]"
     )
@@ -85,6 +85,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Analytics Ticket Copilot CLI (HW3 agent by default)")
     parser.add_argument("--hw1", action="store_true", help="Run HW1 structured Jira ticket extraction")
     parser.add_argument("--hw3-ask", default=None, help="Ask the HW3 agent one question")
+    parser.add_argument(
+        "--hw3-live",
+        action="store_true",
+        help="Run the three paraphrase probes with Gemini tool calling. Pending when no key is set.",
+    )
     parser.add_argument("--role", default="analytics", help="Caller role for the MCP ticket catalog")
     parser.add_argument("--approve", action="append", default=[], help="Idempotency key approved in code")
     parser.add_argument("--faults", default="", help="Injected tool faults, for example timeout or schema")
@@ -104,6 +109,11 @@ def main() -> None:
     args = parser.parse_args()
 
     hw2_requested = args.hw2_rag or args.hw2_eval or args.hw2_llm or args.question
+    if args.hw3_live and not hw2_requested:
+        from src.hw3.eval_runner import run_live_probes
+
+        run_live_probes()
+        return
     if args.hw3_ask and not hw2_requested:
         answer_hw3(args.hw3_ask, role=args.role, approvals=args.approve, faults=args.faults)
         return

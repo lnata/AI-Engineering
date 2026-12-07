@@ -1,4 +1,4 @@
-.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all hw3-eval hw3-mcp hw3-ask test help
+.PHONY: setup run hw1-run golden creative ollama lmstudio eval hw2-corpus hw2-ingest hw2-step1 hw2-index hw2-eval-retrieval hw2-step2 hw2-rag-demo hw2-step3 hw2-calibrate-judge hw2-eval-rag hw2-step4 hw2-llm hw2-all hw3-eval hw3-mcp hw3-ask hw3-live test help
 
 PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
@@ -7,7 +7,8 @@ help:
 	@echo "make setup               — venv + deps + .env from .env.example"
 	@echo "make run                 — HW3 agent gate (22 tasks, offline, no API key)"
 	@echo "make hw3-mcp             — start the read-only Jira MCP server on stdio"
-	@echo "make hw3-ask Q='...'     — ask the HW3 agent one question"
+	@echo "make hw3-ask Q='...'     — ask the HW3 agent one question (Gemini tool calling when GEMINI_API_KEY is set)"
+	@echo "make hw3-live            — three paraphrase probes on Gemini; pending when the key is absent"
 	@echo "make hw2-llm             — HW2 live cloud LLM run (requires GEMINI_API_KEY / OPENAI_API_KEY in .env)"
 	@echo "make hw2-all             — HW2 full rebuild from raw docs (Steps 1–4)"
 	@echo "make hw2-step1..hw2-step4 — run individual HW2 steps"
@@ -35,6 +36,9 @@ hw3-mcp:
 
 hw3-ask:
 	$(PYTHON) main.py --hw3-ask "$(Q)"
+
+hw3-live:
+	$(PYTHON) main.py --hw3-live
 
 hw1-run:
 	$(PYTHON) main.py --hw1
