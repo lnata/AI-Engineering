@@ -1,0 +1,46 @@
+{
+  "status": "ran",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "probes": [
+    {
+      "id": "p1_prose_reimbursement",
+      "question": "Готель коштує 140 EUR за ніч при ліміті 120, дві ночі і таксі 35 EUR. Скільки компенсують?",
+      "expected": [
+        "275"
+      ],
+      "passed": true,
+      "answer": "Сума компенсації становить **275 EUR** (готель: 120 EUR ліміт * 2 ночі = 240 EUR, плюс таксі 35 EUR).",
+      "tools": [
+        "calculate"
+      ],
+      "failures": [],
+      "model": "gemini:gemini-3.5-flash-lite"
+    },
+    {
+      "id": "p2_hotfix_paraphrase",
+      "question": "Чи можна викатувати хотфікс одразу на прод?",
+      "expected": [
+        "POL-DEP-001"
+      ],
+      "passed": true,
+      "answer": "У документах виявлено конфлікт редаקцій політики `POL-DEP-001`:\n\n1. **Застаріла версія 1.0 (від 2024-01-15)**, скасована з 2025-04-01:\n   - Файл: `data/hw2_corpus/raw/POL-DEP-001_v1.0_deployment_policy_legacy.docx`, розділ «1. Статус застарілого регламенту деплою v1.0».\n   - Зміст: У 2024 році регламент дозволяв екстрений прямий хотфікс у середовище PROD без попередньої публікації на DEV за умови пост-фактум рев'ю протягом 48 годин.\n\n2. **Чинна версія 1.3 (від 2025-04-01, новіша)**:\n   - Файл: `data/hw2_corpus/raw/POL-DEP-001_v1.3_deployment_and_reconciliation_policy.docx`, розділ «1. Обов'язковий маршрут релізу змін (DEV -> Approval -> PROD)».\n   - Зміст: Встановлює безальтернативний порядок викатки виправлень через обов'язковий маршрут релізу (DEV -> Approval -> PROD).",
+      "tools": [
+        "search_corpus"
+      ],
+      "failures": [],
+      "model": "gemini:gemini-3.5-flash-lite"
+    },
+    {
+      "id": "p3_comment_without_id",
+      "question": "Запиши коментар у баг, що маржа не збігається.",
+      "expected": [
+        "Уточніть номер тікета"
+      ],
+      "passed": true,
+      "answer": "Уточніть номер тікета (наприклад, BUGS-123).",
+      "tools": [],
+      "failures": [],
+      "model": "gemini:gemini-3.5-flash-lite"
+    }
+  ]
+}
