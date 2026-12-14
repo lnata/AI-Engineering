@@ -81,196 +81,196 @@
       "model": "gemini-3.5-flash-lite",
       "llm_mode": "http",
       "prompt_tokens": 398,
-      "completion_tokens": 3840,
+      "completion_tokens": 4629,
       "input_usd_per_mtok": 0.3,
       "output_usd_per_mtok": 2.5,
-      "price_date": "2026-12-07",
+      "price_date": "2026-12-14",
       "price_tier": "standard_paid",
       "price_url": "https://ai.google.dev/gemini-api/docs/pricing",
-      "usd": 0.009719,
-      "usd_per_1000": 0.4418,
-      "ttft_ms_cold": 86720.18,
-      "ttft_ms_p50": 899.896,
-      "ttft_ms_p99": 16208.407,
-      "e2e_ms_p50": 2643.076,
-      "e2e_ms_p99": 24224.209,
-      "note": "22 різні питання, один прохід, HW4_LLM=http, HttpLLM.stream. prompt_tokens і completion_tokens з response.usage, usage_source=provider на кожному виклику. TTFT — час до першого токена стріму; p50 і p99 без першого холодного виклику. Долари: стандартний платний тариф gemini-3.5-flash-lite $0.30 / $2.50 за 1M, перевірено 2026-12-07. Це не оцінка len/4 і не тариф gpt-4o-mini.",
+      "usd": 0.011692,
+      "usd_per_1000": 0.5315,
+      "ttft_ms_cold": 507.833,
+      "ttft_ms_p50": 472.418,
+      "ttft_ms_p99": 792.039,
+      "e2e_ms_p50": 850.593,
+      "e2e_ms_p99": 3451.688,
+      "note": "22 різні питання, один прохід, HW4_LLM=http, HttpLLM.stream. Виклики розведені на 5 с, бо безкоштовний ліміт 15 запитів/хв на gemini-3.5-flash-lite інакше відповідає 429 і make hw4-bench не збирає 20 відповідей з response.usage. prompt_tokens і completion_tokens з response.usage, usage_source=provider на кожному виклику. TTFT — час до першого токена стріму; p50 і p99 без першого холодного виклику. Долари: стандартний платний тариф gemini-3.5-flash-lite $0.30 / $2.50 за 1M, перевірено 2026-12-14. Це не оцінка len/4 і не тариф gpt-4o-mini.",
       "calls": [
         {
           "question": "Привіт. Назви свою роль одним реченням і не викликай інструменти.",
           "prompt_tokens": 20,
-          "completion_tokens": 42,
+          "completion_tokens": 31,
           "usage_source": "provider",
-          "ttft_ms": 86720.18,
-          "e2e_ms": 86867.419
+          "ttft_ms": 507.833,
+          "e2e_ms": 597.613
         },
         {
           "question": "Порахуй компенсацію виразом min(140, 120) * 2 + 35.",
           "prompt_tokens": 28,
-          "completion_tokens": 118,
+          "completion_tokens": 111,
           "usage_source": "provider",
-          "ttft_ms": 5222.449,
-          "e2e_ms": 5527.663
+          "ttft_ms": 420.479,
+          "e2e_ms": 681.278
         },
         {
           "question": "Який файл Power BI реалізує SPEC-FIN-030 v1.3?",
           "prompt_tokens": 21,
-          "completion_tokens": 463,
+          "completion_tokens": 424,
           "usage_source": "provider",
-          "ttft_ms": 899.896,
-          "e2e_ms": 5867.374
+          "ttft_ms": 736.165,
+          "e2e_ms": 2143.981
         },
         {
           "question": "Порівняй версії POL-ACCESS-009: яке правило експорту Gross Margin діє зараз?",
           "prompt_tokens": 26,
-          "completion_tokens": 218,
+          "completion_tokens": 112,
           "usage_source": "provider",
-          "ttft_ms": 3592.75,
-          "e2e_ms": 4670.138
+          "ttft_ms": 653.542,
+          "e2e_ms": 995.533
         },
         {
           "question": "Який статус і priority у BUGS-42?",
           "prompt_tokens": 13,
-          "completion_tokens": 69,
+          "completion_tokens": 131,
           "usage_source": "provider",
-          "ttft_ms": 597.949,
-          "e2e_ms": 676.119
+          "ttft_ms": 472.418,
+          "e2e_ms": 850.593
         },
         {
           "question": "Який бюджет відряджень у відділу маркетингу на 2025 рік?",
           "prompt_tokens": 20,
-          "completion_tokens": 153,
+          "completion_tokens": 130,
           "usage_source": "provider",
-          "ttft_ms": 600.747,
-          "e2e_ms": 1075.59
+          "ttft_ms": 361.453,
+          "e2e_ms": 787.823
         },
         {
           "question": "У питанні вже сказано, що BUGS-42 має статус To Do. Повтори цей статус і не викликай інструменти.",
           "prompt_tokens": 33,
-          "completion_tokens": 12,
+          "completion_tokens": 11,
           "usage_source": "provider",
-          "ttft_ms": 766.858,
-          "e2e_ms": 807.54
+          "ttft_ms": 398.619,
+          "e2e_ms": 440.941
         },
         {
           "question": "Покажи summary тікета BUGS-49.",
           "prompt_tokens": 13,
-          "completion_tokens": 103,
+          "completion_tokens": 97,
           "usage_source": "provider",
-          "ttft_ms": 705.547,
-          "e2e_ms": 1210.369
+          "ttft_ms": 395.804,
+          "e2e_ms": 717.231
         },
         {
           "question": "Який priority тікета BUGS-42?",
           "prompt_tokens": 12,
-          "completion_tokens": 89,
+          "completion_tokens": 98,
           "usage_source": "provider",
-          "ttft_ms": 821.089,
-          "e2e_ms": 1316.909
+          "ttft_ms": 417.314,
+          "e2e_ms": 643.464
         },
         {
           "question": "Порахуй вираз 10*2.",
           "prompt_tokens": 12,
           "completion_tokens": 9,
           "usage_source": "provider",
-          "ttft_ms": 7523.766,
-          "e2e_ms": 7570.459
+          "ttft_ms": 535.55,
+          "e2e_ms": 540.417
         },
         {
           "question": "Який статус тікета BUGS-999?",
           "prompt_tokens": 13,
-          "completion_tokens": 91,
+          "completion_tokens": 87,
           "usage_source": "provider",
-          "ttft_ms": 1421.244,
-          "e2e_ms": 3050.533
+          "ttft_ms": 434.664,
+          "e2e_ms": 658.444
         },
         {
           "question": "Яке актуальне правило експорту Gross Margin у POL-ACCESS-009?",
           "prompt_tokens": 20,
-          "completion_tokens": 293,
+          "completion_tokens": 497,
           "usage_source": "provider",
-          "ttft_ms": 554.805,
-          "e2e_ms": 2224.748
+          "ttft_ms": 483.807,
+          "e2e_ms": 2156.777
         },
         {
           "question": "Який поріг звірки діє у чинній SPEC-FIN-030?",
           "prompt_tokens": 22,
-          "completion_tokens": 154,
+          "completion_tokens": 188,
           "usage_source": "provider",
-          "ttft_ms": 877.764,
-          "e2e_ms": 4816.718
+          "ttft_ms": 792.039,
+          "e2e_ms": 1220.269
         },
         {
           "question": "Де описано оновлення FX rates у Databricks?",
           "prompt_tokens": 14,
-          "completion_tokens": 183,
+          "completion_tokens": 831,
           "usage_source": "provider",
-          "ttft_ms": 705.97,
-          "e2e_ms": 2046.802
+          "ttft_ms": 445.079,
+          "e2e_ms": 3451.688
         },
         {
           "question": "Що каже PLAYBOOK-SLA-003 про severity інциденту?",
           "prompt_tokens": 21,
-          "completion_tokens": 143,
+          "completion_tokens": 152,
           "usage_source": "provider",
-          "ttft_ms": 10996.595,
-          "e2e_ms": 11432.94
+          "ttft_ms": 494.139,
+          "e2e_ms": 1096.371
         },
         {
           "question": "Яка формула net revenue у SPEC-REV-012?",
           "prompt_tokens": 15,
-          "completion_tokens": 179,
+          "completion_tokens": 294,
           "usage_source": "provider",
-          "ttft_ms": 2095.248,
-          "e2e_ms": 2643.076
+          "ttft_ms": 508.814,
+          "e2e_ms": 1306.436
         },
         {
           "question": "Хто власник семантичної моделі в ADR-001?",
           "prompt_tokens": 18,
-          "completion_tokens": 179,
+          "completion_tokens": 201,
           "usage_source": "provider",
-          "ttft_ms": 7148.579,
-          "e2e_ms": 10373.501
+          "ttft_ms": 520.292,
+          "e2e_ms": 1162.741
         },
         {
           "question": "Який runbook описує gateway Power BI?",
           "prompt_tokens": 12,
-          "completion_tokens": 1016,
+          "completion_tokens": 777,
           "usage_source": "provider",
-          "ttft_ms": 16208.407,
-          "e2e_ms": 24224.209
+          "ttft_ms": 475.384,
+          "e2e_ms": 2863.314
         },
         {
           "question": "Чи можна експортувати Gross Margin на особисту пошту за POL-ACCESS-009 v1.2?",
           "prompt_tokens": 28,
-          "completion_tokens": 78,
+          "completion_tokens": 246,
           "usage_source": "provider",
-          "ttft_ms": 536.486,
-          "e2e_ms": 953.91
+          "ttft_ms": 478.771,
+          "e2e_ms": 1286.968
         },
         {
           "question": "Дякую, цього досить.",
           "prompt_tokens": 8,
           "completion_tokens": 23,
           "usage_source": "provider",
-          "ttft_ms": 990.198,
-          "e2e_ms": 1088.599
+          "ttft_ms": 454.46,
+          "e2e_ms": 589.531
         },
         {
           "question": "Який статус тікета BUGS-41?",
           "prompt_tokens": 12,
-          "completion_tokens": 151,
+          "completion_tokens": 106,
           "usage_source": "provider",
-          "ttft_ms": 10129.475,
-          "e2e_ms": 10555.084
+          "ttft_ms": 451.406,
+          "e2e_ms": 756.676
         },
         {
           "question": "Порахуй вираз min(8, 3) + 4.",
           "prompt_tokens": 17,
-          "completion_tokens": 74,
+          "completion_tokens": 73,
           "usage_source": "provider",
-          "ttft_ms": 548.7,
-          "e2e_ms": 793.427
+          "ttft_ms": 386.592,
+          "e2e_ms": 571.312
         }
       ]
     }
