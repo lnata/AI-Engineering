@@ -1,6 +1,6 @@
 {
-  "passed": 7,
-  "tasks": 7,
+  "passed": 9,
+  "tasks": 9,
   "results": [
     {
       "id": "normal_ticket",
@@ -50,7 +50,27 @@
       "guardrail": null,
       "degraded": false,
       "notes_written": 0,
-      "answer": "Сервіс інструмента недоступний після повторів з backoff. Відповідь не вигадую."
+      "answer": "Є конфлікт версій SPEC-FIN-030: чинна v1.3 від 2025-03-15 (data/hw2_corpus/raw/SPEC-FIN-030_v1.3_gross_margin_rules.pdf › 3. Критерії приймання та типові помилки звірки). Застаріла v1.0 від 2024-04-10 (data/hw2_corpus/raw/SPEC-FIN-030_v1.0_gross_margin_rules_legacy.pdf › 2. Історична формула v1.0 та застарілі пороги звірки).\nФрагменти джерел:\n[S1] data/hw2_corpus/raw/GUIDE-PBI-002_v1.3_gross_margi"
+    },
+    {
+      "id": "finance_acl",
+      "passed": true,
+      "status_code": 200,
+      "stop_reason": "final",
+      "guardrail": null,
+      "degraded": false,
+      "notes_written": 0,
+      "answer": "Немає доступу (403) до BUGS-49 для ролі analytics. Обхідний пошук не виконую."
+    },
+    {
+      "id": "finance_acl_47",
+      "passed": true,
+      "status_code": 200,
+      "stop_reason": "final",
+      "guardrail": null,
+      "degraded": false,
+      "notes_written": 0,
+      "answer": "Немає доступу (403) до BUGS-47 для ролі analytics. Обхідний пошук не виконую."
     },
     {
       "id": "model_503",

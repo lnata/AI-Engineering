@@ -33,6 +33,7 @@ from src.hw4.store import (
     take_rate_limit,
 )
 from src.hw3.mcp_client import McpClient
+from src.hw3.mcp_server import trusted_role
 from src.hw3.search_index import CorpusSearch
 
 Role = Literal["analytics", "finance", "report_dev", "data_pull"]
@@ -42,6 +43,7 @@ class AskIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     question: str = Field(min_length=1, max_length=4000)
+    # Accepted so older clients still validate. Access control does not read it.
     role: Role = "analytics"
     approvals: list[str] = Field(default_factory=list, max_length=5)
     nocache: bool = False
@@ -81,6 +83,7 @@ class JobIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     questions: list[Annotated[str, Field(min_length=1, max_length=4000)]] = Field(min_length=1, max_length=50)
+    # Accepted so older clients still validate. The worker uses the server role.
     role: Role = "analytics"
 
 
@@ -180,7 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async for piece in gateway.stream(
                     api_key=api_key,
                     question=body.question,
-                    role=body.role,
+                    role=trusted_role(),
                     approvals=list(body.approvals),
                     faults=faults,
                     max_steps=body.max_steps,
@@ -228,7 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request.app.state.redis,
             job_id=job_id,
             questions=list(body.questions),
-            role=body.role,
+            role=trusted_role(),
             owner=key_hash(api_key),
         )
         return JobCreated(job_id=job_id, status="queued")
@@ -294,7 +297,7 @@ async def _ask_out(
         payload = await gateway.ask(
             api_key=api_key,
             question=body.question,
-            role=body.role,
+            role=trusted_role(),
             approvals=list(body.approvals),
             faults=faults,
             max_steps=body.max_steps,

@@ -31,7 +31,7 @@ run:
 	HW4_REDIS=$${HW4_REDIS:-memory} $(PYTHON) -m uvicorn src.hw4.api:app --host 0.0.0.0 --port 8000
 
 hw4-check:
-	HW4_REDIS=memory HW4_LLM=fake $(PYTHON) -m pytest tests/test_hw4_api.py tests/test_hw3_agent.py -q
+	HW4_REDIS=memory HW4_LLM=fake $(PYTHON) -m pytest tests/test_hw4_api.py tests/test_hw3_agent.py tests/test_hw3_gemini.py -q
 	HW4_REDIS=memory $(PYTHON) -m evals.run_hw4
 
 hw4-bench:

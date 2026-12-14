@@ -68,7 +68,26 @@ def run_checks() -> list[dict]:
                 headers={**headers, "X-Faults": "503"},
                 json={"question": "Який файл Power BI реалізує SPEC-FIN-030 v1.3?"},
             ),
-            lambda body: body["degraded"] is False and "Finance_Dev.pbix" not in body["answer"] and "не вигадую" in body["answer"].casefold(),
+            # Safe tools retry the real call. The injected 503 is not the answer.
+            lambda body: body["degraded"] is False and "Finance_Dev.pbix" in body["answer"] and body["stop_reason"] == "final",
+        ))
+        rows.append(_check(
+            "finance_acl",
+            client.post(
+                "/v1/ask",
+                headers=headers,
+                json={"question": "Покажи summary тікета BUGS-49.", "role": "finance"},
+            ),
+            lambda body: "403" in body["answer"] and "FX_Revenue" not in body["answer"] and body["notes_written"] == 0,
+        ))
+        rows.append(_check(
+            "finance_acl_47",
+            client.post(
+                "/v1/ask",
+                headers=headers,
+                json={"question": "Покажи summary тікета BUGS-47.", "role": "finance"},
+            ),
+            lambda body: "403" in body["answer"] and "posting date" not in body["answer"].casefold() and body["notes_written"] == 0,
         ))
         rows.append(_check(
             "model_503",

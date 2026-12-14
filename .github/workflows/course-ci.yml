@@ -1,0 +1,45 @@
+name: Course gate
+
+on:
+  push:
+    branches: ["course"]
+  pull_request:
+    branches: ["course"]
+
+jobs:
+  test:
+    name: pytest and scripted gate without a network key
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build chunks from raw documents
+        run: python -m src.hw2.ingest
+
+      - name: HW4, HW3, and Gemini adapter tests
+        env:
+          HW4_REDIS: memory
+          HW4_LLM: fake
+          GEMINI_API_KEY: ""
+          GOOGLE_API_KEY: ""
+        run: python -m pytest tests/test_hw4_api.py tests/test_hw3_agent.py tests/test_hw3_gemini.py -q
+
+      - name: HW4 scripted API gate
+        env:
+          HW4_REDIS: memory
+          GEMINI_API_KEY: ""
+          GOOGLE_API_KEY: ""
+        run: python -m evals.run_hw4
