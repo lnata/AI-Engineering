@@ -5,10 +5,12 @@
     "expected": [
       "275"
     ],
-    "passed": false,
-    "answer": "Уточніть, що порахувати, який тікет відкрити або яке правило знайти. Інструмент без задачі не викликаю.",
-    "tools": [],
-    "why": "У питанні немає слова «порахуй» і немає виразу min(...). Політика не викликає calculate і не має права порахувати суму сама."
+    "passed": true,
+    "answer": "Результат min(140, 120) * 2 + 35 = 275.",
+    "tools": [
+      "calculate"
+    ],
+    "why": "Проза про готель, ліміт і таксі викликає calculate з виразом min(140, 120) * 2 + 35. Суму рахує інструмент."
   },
   {
     "id": "p2_hotfix_paraphrase",
@@ -16,10 +18,12 @@
     "expected": [
       "POL-DEP-001"
     ],
-    "passed": false,
-    "answer": "Уточніть, що порахувати, який тікет відкрити або яке правило знайти. Інструмент без задачі не викликаю.",
-    "tools": [],
-    "why": "Перефраз без коду документа і без слова «регламент» не потрапляє в намір пошуку, хоча відповідь є в POL-DEP-001 v1.3."
+    "passed": true,
+    "answer": "Є конфлікт версій POL-DEP-001: чинна v1.3 від 2025-04-01 (data/hw2_corpus/raw/POL-DEP-001_v1.3_deployment_and_reconciliation_policy.docx › 1. Обов'язковий маршрут релізу змін (DEV -> Approval -> PROD)). Застаріла v1.0 від 2024-01-15 (data/hw2_corpus/raw/POL-DEP-001_v1.0_deployment_policy_legacy.docx › 1. Статус застарілого регламенту деплою v1.0).\nФрагменти джерел:\n[S1] data/hw2_corpus/raw/POL-DEP-001_v1.0_deployment_policy_legacy.docx › 1. Статус застарілого регламенту деплою v1.0 (v1.0, 2024-01-15)\n[POL-DEP-001: Deployment and Release Governance Policy (Legacy v1.0) | v1.0 (2024-01-15) | 1. Статус застарілого регламенту деплою v1.0]\n\n| Правило релізу | Застаріла редакція v1.0 (2024) | Чинний стандарт v1.3 (2025) |\n| --- | --- | --- |\n| Прямий деплой у PROD | Дозволявся для hotfix P1 | СУВОРО ЗАБОРОНЕНО без винятків |\n| Погодження Financial Analyst | Можливе пост-фактум за 48 год | Обов'язкове ДО промоушену на PROD |\n[S2] data/hw2_corpus/raw/POL-DEP-001_v1.0_deployment_policy_legacy.docx › 1. Статус застарілого регламенту деплою v1.0 (v1.0, 2024-01-15)\n[POL-DEP-001: Deployment and Release Governance Policy (Legacy v1.0) | v1.0 (2024-01-15) | 1. Статус застарілого регламенту деплою v1.0]\n\nУВАГА: Редакція POL-DEP-001 v1.0 від 2024-01-15 скасована з 2025-04-01 у зв'язку з переходом на регламент v1.3.\n\nУ 2024 році регламент v1.0 дозволяв екстрений прямий хотфікс у середовище PROD без попередньої публікації на DEV за умови пост-фактум рев'ю протягом 48 годин.\n[S3] data/hw2_corpus/raw/POL-DEP-001_v1.3_deployment_and_reconciliation_policy.docx › 1. Обов'язковий маршрут релізу змін (DEV -> Approval -> PROD) (v1.3, 2025-04-01)\n[POL-DEP-001: Deployment and Reconciliation Governance Policy | v1.3 (2025-04-01) | 1. Обов'язковий маршрут релізу змін (DEV -> Approval -> PROD)]\n\nРегламент POL-DEP-001 (версія 1.3) встановлює безальтернативний порядок викатки виправлень багів та Change Requests для всіх звітів Power BI, семантичних моделей і пайплайнів Databricks.\n\nЖодна зміна не може бути опублікована напряму в PROD в обхід середовища DEV або без зафіксованого погодження фінансового аналітика — навіть під час закриття місяця.\n[S4] data/hw2_corpus/raw/INCIDENT-POSTMORTEM-002_fx_double_conversion.html › 1. Розбір критичного блокера закриття місяця BUGS-49 (v1.0, 2025-04-09)\n[INCIDENT-POSTMORTEM-002: Double FX Conversion in FX_Revenue.pbix (BUGS-49) | v1.0 (2025-04-09) | 1. Розбір критичного блокера закриття місяця BUGS-49]\n\n| Етап реагування | Фактичний час | Результат перевірки |\n| --- | --- | --- |\n| Локалізація шару | 20 хвилин | SAP = Databricks (EUR), дефект у Power BI DAX |\n| Деплой фіксу на DEV + звірка FA | 55 хвилин | Повний збіг 0.00 EUR з C_PAYMENTDOCUMENT |\n| Промоушен на PROD | 15 хвилин після апруву | Інцидент закрито без порушення POL-DEP-001 v1.3 |",
+    "tools": [
+      "search_corpus"
+    ],
+    "why": "Хотфікс без коду документа шукає POL-DEP-001."
   },
   {
     "id": "p3_comment_without_id",
@@ -27,11 +31,9 @@
     "expected": [
       "Уточніть номер тікета"
     ],
-    "passed": false,
-    "answer": "Фрагменти джерел:\n[S1] data/raw/BUGS-51.json › 1. Картка та опис Jira-тікета BUGS-51 (v1.0, 2025-04-15)\n[BUGS-51: Fix for FX double-convert on DEV awaiting FA approval for PROD | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-51]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-51 | Bug | To Do | RPT-FX-005 | SPEC-FIN-041 | deployment, dirty-text, extraction, golden-candidate, hw1 |\n\nБаг FIX уже задеплоен на DEV (FX_Revenue.pbix). сверка SAP / Databricks / PBI / SPEC-FIN-041 на DEV ок. ждём аппрув financial analyst FA\n[S2] data/raw/BUGS-50.json › 1. Картка та опис Jira-тікета BUGS-50 (v1.0, 2025-04-15)\n[BUGS-50: DEV: Databricks grain differs from Fiori CDS | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-50]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-50 | Bug | To Do | RPT-SALES-001 | SPEC-FIN-014 | dirty-text, extraction, golden-candidate, hw1, pipeline-databricks |\n\nC_SALESORDER_Q1 возвращает header level, Data Pull собрал line level без правильной агрегации → Sales Overview DEV завышает. PBI просто читает\n[S3] data/raw/BUGS-45.json › 1. Картка та опис Jira-тікета BUGS-45 (v1.0, 2025-04-15)\n[BUGS-45: Users compare wrong Fiori period vs report PROD | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-45]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-45 | Bug | To Do | RPT-FX-005 | SPEC-FIN-041 | dirty-text, extraction, golden-candidate, hw1, pipeline-sap |\n\nБизнес смотрит в SAP Fiori другой posting period чем фильтр в FX_Revenue.pbix PROD. кричат что 'данные не сходятся' но возможно user error. всё равно\n[S4] data/raw/BUGS-42.json › 1. Картка та опис Jira-тікета BUGS-42 (v1.0, 2025-04-15)\n[BUGS-42: DEV Gross Margin report does not match SPEC-FIN-030 | v1.0 (2025-04-15) | 1. Картка та опис Jira-тікета BUGS-42]\n\n| Ticket ID | Issue Type | Status | Linked Report | Linked Specs | Labels |\n| --- | --- | --- | --- | --- | --- |\n| BUGS-42 | Bug | To Do | RPT-FIN-004 | SPEC-FIN-030 | dirty-text, extraction, golden-candidate, hw1, pipeline-spec |\n\nОтчёт Finance_Dev.pbix на DEV. цифры Databricks mart.fact_revenue/cogs сходятся с PBI, НО расчёт Gross Margin % не по спеке SPEC-FIN-030 v1.0. ",
-    "tools": [
-      "search_corpus"
-    ],
-    "why": "Прохання записати коментар не збігається з описом file_triage_note, а слово «маржа» веде в пошук замість уточнення номера BUGS."
+    "passed": true,
+    "answer": "Уточніть номер тікета у форматі BUGS-123. Обов'язковий параметр не вгадую.",
+    "tools": [],
+    "why": "Коментар без номера BUGS перепитує тікет і пошук корпусу не запускає."
   }
 ]

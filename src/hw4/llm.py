@@ -20,7 +20,7 @@ from src.hw3.mcp_client import McpClient
 from src.hw3.memory import MemoryStore
 from src.hw3.models import Limits
 from src.hw3.notes import NoteStore
-from src.hw3.policy import ScriptedReactModel
+from src.hw3.model_select import select_hw3_model
 from src.hw3.search_index import CorpusSearch
 from src.hw4.guardrails import injection_hit
 from src.hw4.settings import Settings
@@ -208,9 +208,10 @@ class ScriptedCopilot:
             limits.max_steps = max_steps
         # The request role is not an access decision. The MCP process was started
         # with HW3_MCP_ROLE, and a JSON role or a remembered phrase cannot replace it.
-        # The API stays on the scripted policy so a Gemini key in the environment
-        # does not turn this path into a live bill.
+        # No key keeps the scripted policy. A set GEMINI_API_KEY uses the existing
+        # Gemini adapter on this same path. CI leaves the key empty.
         del role
+        model = select_hw3_model()
         agent = Agent(
             mcp=self.mcp,
             search=self.search,
@@ -220,7 +221,7 @@ class ScriptedCopilot:
             faults=faults,
             limits=limits,
             caller_role=self.mcp.role,
-            model=ScriptedReactModel(),
+            model=model,
             context_diet=self.settings.context_diet,
         )
         result = agent.ask(question)
@@ -237,7 +238,7 @@ class ScriptedCopilot:
         payload = result_payload(
             answer=result.answer,
             stop_reason=result.stop_reason,
-            model=self.name,
+            model=getattr(model, "name", self.name),
             prompt_version=self.prompt_version,
             model_calls=result.model_calls,
             prompt_tokens=result.prompt_tokens,

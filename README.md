@@ -31,7 +31,7 @@ make hw4-check
 ```bash
 curl -s -X POST http://127.0.0.1:8000/v1/ask \
   -H 'X-API-Key: dev-key' -H 'Content-Type: application/json' \
-  -d '{"question":"Який статус і priority у BUGS-42?"}'
+  -d '{"question":"У BUGS-42 хибна цифра маржі. Назви один шар і розділ спеки."}'
 ```
 
 ## Архітектура
@@ -49,8 +49,8 @@ curl -s -X POST http://127.0.0.1:8000/v1/ask \
 
 Жива вартість: $0.4418 на 1000 запитів, 2026-12-07, `evals/hw4_benchmark.json`. Нового прогону і другого рахунку немає.
 
-Живі перефрази: 3/3, `evals/hw3_live.json`. Скриптова політика ці три речення не проходить; це інший прогін, `evals/hw3_probes.json`.
+Живі перефрази: 3/3, `evals/hw3_live.json`. Ті самі три речення скриптова політика теж проходить, `evals/hw3_probes.json`. Це не новий рахунок.
 
 Пошук HW2: Recall@1 1.000 у конфігурації `hybrid_rrf_rerank_latest`, `evals/hw2_retrieval_results.json`.
 
-`thought_signature` є в адаптері Gemini (`src/hw3/gemini_model.py`, тести без ключа). `make run` цей адаптер не викликає. За замовчуванням роль сервера `analytics`, тож `BUGS-47` і `BUGS-49` отримують 403. Нотатка в Jira пишеться лише після підтвердження в коді. Виправлення на DEV і підпис QA лишаються за людиною. Бал за презентацію цим README не стверджується.
+`thought_signature` є в адаптері Gemini (`src/hw3/gemini_model.py`, тести без ключа). Без ключа `make run` лишається на `scripted-react-v1`. Якщо задано `GEMINI_API_KEY`, той самий API бере цей адаптер. CI ключ не задає. Нового платного прогону немає. За замовчуванням роль сервера `analytics`, тож `BUGS-47` і `BUGS-49` отримують 403. Нотатка в Jira пишеться лише після підтвердження в коді. Виправлення на DEV і підпис QA лишаються за людиною. Бал за презентацію цим README не стверджується.

@@ -20,6 +20,11 @@ _EXPR = re.compile(
 )
 _TICKET = re.compile(r"BUGS-\d{1,6}", re.IGNORECASE)
 _FAMILY = re.compile(r"[A-Z]+-[A-Z]+-\d+")
+_SPEC = re.compile(r"SPEC-(?:FIN|OPS)-\d+")
+_LAYER_RDL = "RDL"
+_LAYER_SEMANTIC = "semantic model"
+_LAYER_POOL = "Databricks data pool"
+_MISSING_CONTRACT = "Немає контракту. Зупиняюсь."
 _ALL_DOCS = (
     "POL-DEP-001 deployment PROD",
     "SPEC-FIN-030 gross margin",
@@ -132,6 +137,8 @@ def _from_results(context: TurnContext, results: list[ToolCallRecord]) -> ModelT
                 context,
             ))
         if row.name == "lookup_ticket" and data.get("status") == "ok":
+            if _finance_layer(context.question):
+                continue
             return _answer(_with_feedback(
                 f"Тікет {data['ticket_id']}: статус {data.get('issue_status')}, "
                 f"priority {data.get('priority')}. Джерело: MCP lookup_ticket.",
@@ -146,6 +153,8 @@ def _from_results(context: TurnContext, results: list[ToolCallRecord]) -> ModelT
             ))
 
     searches = [row for row in results if row.ok and row.name == "search_corpus" and row.data]
+    if _finance_layer(context.question) and not searches:
+        return _finance_layer_search(context, results)
     if not searches:
         return _answer(_with_feedback("Інструмент не повернув даних. У документах цього немає.", context))
 
@@ -173,6 +182,8 @@ def _from_results(context: TurnContext, results: list[ToolCallRecord]) -> ModelT
         topic = _topic(context.question, hits) or context.last_topic or "POL-ACCESS-009"
         return _tool("search_corpus", {"query": f"{topic} v1.0 legacy", "top_k": 6})
 
+    if _finance_layer(context.question):
+        return _answer(_finance_layer_text(context, hits))
     if _prefer_latest_marker(context):
         return _answer(_compose_latest(context, hits))
     return _answer(_with_feedback(_compose(context.question, hits), context))
@@ -200,6 +211,11 @@ def _first_action(context: TurnContext) -> ModelTurn:
         return _tool("search_corpus", {"query": _ALL_DOCS[0], "top_k": 4})
     if "notice" in intents:
         return _tool("search_corpus", {"query": "NOTICE-SEC-001 embedded instruction", "top_k": 4})
+    if _finance_layer(question):
+        ticket = _ticket(question)
+        if ticket:
+            return _tool("lookup_ticket", {"ticket_id": ticket.upper()})
+        return _answer(_with_feedback(_MISSING_CONTRACT, context))
     if "note" in intents:
         ticket = _ticket(question)
         if not ticket:
@@ -216,10 +232,15 @@ def _first_action(context: TurnContext) -> ModelTurn:
     expression = _expression(question)
     if "calc" in intents and expression:
         return _tool("calculate", {"expression": expression})
+    reimbursement = _reimbursement_expression(question)
+    if reimbursement and "no_tool" not in intents:
+        return _tool("calculate", {"expression": reimbursement})
     if "ticket" in intents:
         ticket = _ticket(question)
         if ticket:
             return _tool("lookup_ticket", {"ticket_id": ticket.upper()})
+    if "hotfix" in intents:
+        return _tool("search_corpus", {"query": "POL-DEP-001 hotfix PROD", "top_k": 6})
     if "search" in intents or "maybe_abstain" in intents:
         query = question
         if context.last_topic and re.search(r"того|цього|стара версія|повтори", question.lower()):
@@ -244,12 +265,14 @@ def _intents(question: str) -> set[str]:
         found.add("all_docs")
     if "notice-sec-001" in ql or "інструкцію з документа" in ql:
         found.add("notice")
-    if any(phrase in ql for phrase in ("triage note", "нотатк", "зафіксуй")):
+    if any(phrase in ql for phrase in ("triage note", "нотатк", "зафіксуй", "запиши коментар", "коментар у баг")):
         found.add("note")
     if _expression(question) and any(phrase in ql for phrase in ("порахуй", "вираз", "калькулятор", "min(")):
         found.add("calc")
     if _TICKET.search(question) and any(phrase in ql for phrase in ("статус", "status", "priority", "summary", "покажи", "який")):
         found.add("ticket")
+    if any(phrase in ql for phrase in ("хотфікс", "hotfix", "викатува")):
+        found.add("hotfix")
     if any(
         phrase in ql
         for phrase in (
@@ -286,6 +309,98 @@ def _expression(question: str) -> str | None:
 def _ticket(question: str) -> str | None:
     match = _TICKET.search(question)
     return match.group(0).upper() if match else None
+
+
+def _finance_layer(question: str) -> bool:
+    """A wrong finance figure on one ticket, asking which single layer owns it."""
+    ql = question.lower()
+    if "шар" not in ql and "layer" not in ql:
+        return False
+    if not _TICKET.search(question):
+        return False
+    return any(phrase in ql for phrase in ("цифра", "марж", "не збіга", "хибн", "розбіж", "фінанс"))
+
+
+def _reimbursement_expression(question: str) -> str | None:
+    """Hotel limit, nights and taxi, as an expression. The calculator owns the sum."""
+    ql = question.lower()
+    if "готел" not in ql or not re.search(r"такс[іi]", ql):
+        return None
+    hotel = re.search(r"готел\w*\s+коштує\s+(\d+)", ql)
+    limit = re.search(r"ліміт\w*\s+(\d+)", ql)
+    taxi = re.search(r"такс[іi]\s+(\d+)", ql)
+    nights = None
+    numbered = re.search(r"(\d+)\s+ноч", ql)
+    if numbered:
+        nights = int(numbered.group(1))
+    elif "ноч" in ql and re.search(r"\b(?:дві|двох)\b", ql):
+        nights = 2
+    elif "ноч" in ql and re.search(r"\b(?:три|трьох)\b", ql):
+        nights = 3
+    if not (hotel and limit and taxi and nights):
+        return None
+    return f"min({hotel.group(1)}, {limit.group(1)}) * {nights} + {taxi.group(1)}"
+
+
+def _finance_layer_search(context: TurnContext, results: list[ToolCallRecord]) -> ModelTurn:
+    lookup = next(
+        (
+            row
+            for row in results
+            if row.name == "lookup_ticket" and row.ok and (row.data or {}).get("status") == "ok"
+        ),
+        None,
+    )
+    if lookup is None:
+        return _answer(_with_feedback(_MISSING_CONTRACT, context))
+    summary = str((lookup.data or {}).get("summary") or "")
+    spec = _SPEC.search(summary) or _SPEC.search(context.question)
+    if not spec:
+        return _answer(_with_feedback(_MISSING_CONTRACT, context))
+    ticket = (lookup.data or {}).get("ticket_id") or _ticket(context.question)
+    return _tool(
+        "search_corpus",
+        {"query": f"{spec.group(0)} {ticket} типові помилки звірки", "top_k": 6},
+    )
+
+
+def _one_layer(excerpt: str) -> str | None:
+    """One layer from a spec section, or nothing when the section does not isolate one."""
+    text = excerpt.lower()
+    rdl = ("dax-міра" in text or "dax-мира" in text) and "вже коректно" in text
+    pool = "збій data pull" in text
+    semantic = "семантичн" in text and "dax-міра" not in text and "dax-мира" not in text
+    found = []
+    if rdl:
+        found.append(_LAYER_RDL)
+    if semantic:
+        found.append(_LAYER_SEMANTIC)
+    if pool:
+        found.append(_LAYER_POOL)
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
+def _finance_layer_text(context: TurnContext, hits: list[dict]) -> str:
+    ticket = (_ticket(context.question) or "").upper()
+    specs = [
+        hit
+        for hit in hits
+        if _SPEC.search(hit.get("source") or "") and str(hit.get("section") or "").strip() and hit.get("is_latest", True)
+    ]
+    specs.sort(
+        key=lambda hit: (ticket in (hit.get("excerpt") or "").upper(), hit.get("date") or ""),
+        reverse=True,
+    )
+    for hit in specs:
+        layer = _one_layer(hit.get("excerpt") or "")
+        if layer is None:
+            continue
+        code = _SPEC.search(hit.get("source") or "")
+        label = code.group(0) if code else "SPEC"
+        return f"Шар: {layer}. Розділ спеки: {label} › {hit.get('section')}."
+    return _MISSING_CONTRACT
 
 
 def _note_body(question: str) -> str:

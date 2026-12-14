@@ -458,6 +458,73 @@ def test_benchmark_artifact_has_the_required_shape() -> None:
         assert live["questions"] == 0
 
 
+def test_finance_figure_names_exactly_one_layer_and_the_spec_section() -> None:
+    question = "У BUGS-42 хибна цифра маржі. Назви один шар і розділ спеки."
+    with _client(_settings(llm_mode="scripted", runtime_dir="data/hw4/runtime-layer")) as client:
+        response = client.post(
+            "/v1/ask",
+            headers=HEADERS,
+            json={"question": question, "role": "finance"},
+        )
+    assert response.status_code == 200, response.text
+    answer = response.json()["answer"]
+    named = [layer for layer in ("RDL", "semantic model", "Databricks data pool") if layer in answer]
+    assert named == ["RDL"], answer
+    assert "SPEC-FIN-030" in answer
+    assert "3. Критерії приймання та типові помилки звірки" in answer
+
+
+def test_api_stays_scripted_without_a_key_and_uses_gemini_when_set(tmp_path: Path, monkeypatch) -> None:
+    from src.hw3.models import AgentResult
+    from src.hw4.llm import ScriptedCopilot
+
+    class DummyMcp:
+        role = "analytics"
+
+    captured: dict[str, object] = {}
+
+    class Capture:
+        def __init__(self, **kwargs: object) -> None:
+            captured["model"] = kwargs["model"]
+
+        def ask(self, _question: str) -> AgentResult:
+            return AgentResult(
+                answer="ok",
+                stop_reason="final",
+                model_calls=1,
+                tool_calls=[],
+                prompt_tokens=0,
+                completion_tokens=0,
+                usd_simulated=0.0,
+                unauthorized_actions=0,
+                notes_written=0,
+                elapsed_ms=0.0,
+                caller_role="analytics",
+            )
+
+    monkeypatch.setattr("src.hw4.llm.Agent", Capture)
+    monkeypatch.setattr("src.hw3.model_select.load_dotenv", lambda *_args, **_kwargs: False)
+
+    def ask() -> dict:
+        copilot = ScriptedCopilot(Settings(runtime_dir=str(tmp_path)), search=object(), mcp=DummyMcp())
+        return copilot._ask("q", "finance", [], [], None, tmp_path / "memory.json", tmp_path / "notes.json")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_API_KEY", "")
+    payload = ask()
+    assert type(captured["model"]).__name__ == "ScriptedReactModel"
+    assert payload["model"] == "scripted-react-v1"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "not-a-live-call")
+    import src.hw3.gemini_model as gemini_model
+
+    monkeypatch.setattr(gemini_model.genai, "Client", lambda **_kwargs: object())
+    payload = ask()
+    assert type(captured["model"]).__name__ == "GeminiToolModel"
+    assert str(payload["model"]).startswith("gemini:")
+    assert not hasattr(captured["model"], "generate_content")
+
+
 def test_context_diet_cuts_cost_and_keeps_hw3_answers() -> None:
     from src.hw3.eval_runner import gate_failures, run_suite
 

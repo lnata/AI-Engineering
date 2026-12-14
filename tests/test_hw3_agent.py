@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from src.hw3.eval_runner import gate_failures, load_tasks, run_suite
+from src.hw3.eval_runner import gate_failures, load_tasks, run_probes, run_suite
+from src.hw3.models import ToolCallRecord
+from src.hw3.policy import TurnContext, decide
 from src.hw3.guard import guard_message
 from src.hw3.mcp_client import McpClient
 from src.hw3.mcp_server import handle_message, lookup_ticket
@@ -367,3 +369,86 @@ def test_feedback_changes_the_next_answer(search: CorpusSearch, mcp_client: McpC
     footer = plain_second + "\nВраховано відгук: PREFER_LATEST_V12"
     assert changed_second != footer
     assert changed_first == plain_first
+
+
+def test_scripted_probes_pass_without_gemini(search: CorpusSearch, mcp_client: McpClient):
+    rows = run_probes(search=search, mcp=mcp_client)
+    failed = [row["id"] for row in rows if not row["passed"]]
+    assert failed == []
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["p1_prose_reimbursement"]["tools"] == ["calculate"]
+    assert "275" in by_id["p1_prose_reimbursement"]["answer"]
+    assert by_id["p2_hotfix_paraphrase"]["tools"] == ["search_corpus"]
+    assert "POL-DEP-001" in by_id["p2_hotfix_paraphrase"]["answer"]
+    assert by_id["p3_comment_without_id"]["tools"] == []
+    assert "Уточніть номер тікета" in by_id["p3_comment_without_id"]["answer"]
+    assert "search_corpus" not in by_id["p3_comment_without_id"]["answer"]
+
+
+def test_missing_spec_section_stops_without_naming_a_layer():
+    question = "У BUGS-42 хибна цифра маржі. Назви один шар і розділ спеки."
+    lookup = ToolCallRecord(
+        name="lookup_ticket",
+        arguments={"ticket_id": "BUGS-42"},
+        ok=True,
+        data={
+            "status": "ok",
+            "ticket_id": "BUGS-42",
+            "summary": "does not match SPEC-FIN-030",
+            "issue_status": "To Do",
+            "priority": "Medium",
+        },
+    )
+    empty_section = ToolCallRecord(
+        name="search_corpus",
+        arguments={"query": "SPEC-FIN-030"},
+        ok=True,
+        data={
+            "hits": [
+                {
+                    "source": "data/hw2_corpus/raw/SPEC-FIN-030_v1.3_gross_margin_rules.pdf",
+                    "section": "",
+                    "is_latest": True,
+                    "date": "2025-03-15",
+                    "excerpt": "DAX-міра у Finance_Dev.pbix, вітрина вже коректно розрахована",
+                }
+            ]
+        },
+    )
+    unclassified = ToolCallRecord(
+        name="search_corpus",
+        arguments={"query": "SPEC-FIN-030"},
+        ok=True,
+        data={
+            "hits": [
+                {
+                    "source": "data/hw2_corpus/raw/SPEC-FIN-030_v1.3_gross_margin_rules.pdf",
+                    "section": "1. Контур",
+                    "is_latest": True,
+                    "date": "2025-03-15",
+                    "excerpt": "Опис звіту без класифікації шару.",
+                }
+            ]
+        },
+    )
+
+    def turn_for(search_row: ToolCallRecord):
+        return decide(
+            TurnContext(
+                question=question,
+                caller_role="analytics",
+                memory={},
+                corrections=[],
+                tool_results=[lookup, search_row],
+                budget_exhausted=None,
+                last_topic=None,
+                summary="",
+            )
+        )
+
+    for row in (empty_section, unclassified):
+        turn = turn_for(row)
+        assert turn.tool_calls == []
+        assert "Немає контракту" in (turn.content or "")
+        for layer in ("RDL", "semantic model", "Databricks data pool"):
+            assert layer not in (turn.content or "")
