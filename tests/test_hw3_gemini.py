@@ -87,6 +87,18 @@ def test_selects_scripted_without_key_and_gemini_with_key(monkeypatch):
     assert "unit-test-key" not in selected.name
 
 
+def test_provider_usage_counts_thinking_tokens_as_output():
+    from src.hw3.gemini_model import _provider_usage
+
+    class Usage:
+        prompt_token_count = 10
+        candidates_token_count = 4
+        thoughts_token_count = 6
+
+    assert _provider_usage(Usage()) == (10, 10)
+    assert _provider_usage(None) is None
+
+
 def test_adapter_sends_tool_declarations_and_hides_the_key(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "unit-test-key")
 

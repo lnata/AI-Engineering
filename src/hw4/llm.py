@@ -19,7 +19,7 @@ from src.hw3.agent import Agent
 from src.hw3.mcp_client import McpClient
 from src.hw3.memory import MemoryStore
 from src.hw3.models import Limits
-from src.hw3.notes import NoteStore
+from src.hw3.jira_publish import open_note_store
 from src.hw3.model_select import select_hw3_model
 from src.hw3.search_index import CorpusSearch
 from src.hw4.guardrails import injection_hit
@@ -216,7 +216,7 @@ class ScriptedCopilot:
             mcp=self.mcp,
             search=self.search,
             memory=MemoryStore(memory_path),
-            notes=NoteStore(notes_path),
+            notes=open_note_store(notes_path),
             approvals=set(approvals),
             faults=faults,
             limits=limits,
@@ -248,14 +248,18 @@ class ScriptedCopilot:
             unauthorized_actions=result.unauthorized_actions,
             tool_calls=tool_calls,
             stage_ms=dict(result.stage_ms),
-            usage_source="estimated",
+            usage_source=getattr(agent, "last_usage_source", "estimated"),
         )
         payload["document_injection"] = document_injection
         return payload
 
 
 class HttpLLM:
-    """One shot to an OpenAI-compatible endpoint. The shared client comes from lifespan."""
+    """Token-parsing client for tests. The API does not mount it.
+
+    A bare chat completion skips retrieval and tools. The live HTTP path is the
+    agent in ScriptedCopilot: search, MCP, and the model, then the Jira note.
+    """
 
     def __init__(self, http: httpx.AsyncClient, settings: Settings) -> None:
         self.http = http

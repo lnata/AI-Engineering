@@ -18,7 +18,6 @@ from src.hw4.llm import (
     DegradedBackup,
     FakeLLM,
     FallbackRouter,
-    HttpLLM,
     ScriptedCopilot,
 )
 from src.hw4.service import Gateway, LimitRejected
@@ -274,11 +273,12 @@ def _build_llm(app: FastAPI, settings: Settings) -> Any:
     mcp = McpClient()
     app.state.search = search
     app.state.mcp = mcp
-    scripted = ScriptedCopilot(settings, search, mcp)
-    if settings.llm_mode == "http":
-        primary = HttpLLM(app.state.http, settings)
-        return FallbackRouter(primary, scripted)
-    return FallbackRouter(scripted, DegradedBackup())
+    # One production path. Retrieval and MCP tools run inside the agent, and the
+    # model is called with those tools. A Gemini key selects the live tool-calling
+    # model. An empty key keeps the scripted policy. HW4_LLM=http does not mount
+    # a bare chat completion: that call had no RAG and no tools.
+    agent = ScriptedCopilot(settings, search, mcp)
+    return FallbackRouter(agent, DegradedBackup())
 
 
 def _sse(event: str, data: str) -> str:

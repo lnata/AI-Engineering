@@ -457,11 +457,19 @@ class Gateway:
                 / 1_000_000,
                 8,
             )
-        self._record_trace(body, masked_question, started, ttft)
+        tools = [str(call.get("name")) for call in (result.get("tool_calls") or []) if call.get("name")]
+        self._record_trace(body, masked_question, started, ttft, tools)
         self._log(f"response {trace_id} {body['answer']}")
         return body
 
-    def _record_trace(self, body: dict[str, Any], masked_question: str, started: float, ttft: float) -> None:
+    def _record_trace(
+        self,
+        body: dict[str, Any],
+        masked_question: str,
+        started: float,
+        ttft: float,
+        tools: list[str] | None = None,
+    ) -> None:
         e2e_ms = (time.perf_counter() - started) * 1000
         ttft_ms = (ttft - started) * 1000
         self.metrics["e2e_ms"].append(e2e_ms)
@@ -483,6 +491,7 @@ class Gateway:
             "e2e_ms": round(e2e_ms, 3),
             "notes_written": body["notes_written"],
             "unauthorized_actions": body["unauthorized_actions"],
+            "tools": list(tools or []),
         }
         # Second pass: a tool excerpt that slipped into the answer is masked before the log line.
         blob_question, _ = mask_pii(trace["question"])

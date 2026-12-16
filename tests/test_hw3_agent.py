@@ -385,6 +385,94 @@ def test_scripted_probes_pass_without_gemini(search: CorpusSearch, mcp_client: M
     assert "search_corpus" not in by_id["p3_comment_without_id"]["answer"]
 
 
+def test_finance_question_uses_mcp_lookup_and_retrieval(search: CorpusSearch, mcp_client: McpClient, tmp_path: Path):
+    agent = Agent(
+        mcp=mcp_client,
+        search=search,
+        memory=MemoryStore(tmp_path / "memory.json"),
+        notes=NoteStore(tmp_path / "notes.json"),
+        caller_role="analytics",
+    )
+    result = agent.ask("У BUGS-42 хибна цифра маржі. Назви один шар і розділ спеки.")
+    names = [call.name for call in result.tool_calls]
+    assert "lookup_ticket" in names
+    assert "search_corpus" in names
+    named = [layer for layer in ("RDL", "semantic model", "Databricks data pool") if layer in result.answer]
+    assert named == ["RDL"], result.answer
+    assert "SPEC-FIN-030" in result.answer
+    assert "3. Критерії приймання та типові помилки звірки" in result.answer
+    assert result.notes_written == 0
+
+
+def test_jira_publish_is_one_comment_and_the_token_stays_out_of_logs(tmp_path: Path):
+    import base64
+    import hashlib
+
+    import httpx
+
+    from src.hw3.jira_publish import (
+        EXPECTED_SITE,
+        JiraPublishError,
+        JiraPublisher,
+        load_credentials,
+        open_note_store,
+    )
+
+    token = "super-secret-token"
+    env = tmp_path / "atlassian.env"
+    env.write_text(
+        f"ATLASSIAN_SITE={EXPECTED_SITE}\n"
+        "ATLASSIAN_EMAIL=dev@example.com\n"
+        f"ATLASSIAN_API_TOKEN={token}\n"
+        "ATLASSIAN_PROJECT_KEY=BUGS\n",
+        encoding="utf-8",
+    )
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert token not in str(request.url)
+        raw = base64.b64decode(request.headers["authorization"].split(" ", 1)[1])
+        _email, secret = raw.split(b":", 1)
+        assert hashlib.sha256(secret).hexdigest() == hashlib.sha256(token.encode()).hexdigest()
+        return httpx.Response(201, json={"id": "9001"})
+
+    creds = load_credentials(env)
+    assert creds is not None
+    assert token not in repr(creds)
+    publisher = JiraPublisher(creds, transport=httpx.MockTransport(handler))
+    assert token not in repr(publisher)
+    store = NoteStore(tmp_path / "notes.json", publisher=publisher)
+    body = "Шар RDL, розділ SPEC-FIN-030"
+    first = store.write(ticket_id="BUGS-53", body=body, idempotency_key="course-path-609a", approved=True)
+    second = store.write(ticket_id="BUGS-53", body=body, idempotency_key="course-path-609a", approved=True)
+    assert first["duplicate"] is False
+    assert second["duplicate"] is True
+    assert len(calls) == 1
+    saved = (tmp_path / "notes.json").read_text(encoding="utf-8")
+    assert token not in saved
+    assert "9001" in saved
+
+    missing = open_note_store(tmp_path / "local.json", tmp_path / "missing.env")
+    assert missing.publisher is None
+    missing.write(ticket_id="BUGS-42", body="local only", idempotency_key="local-1", approved=True)
+    local_row = json.loads((tmp_path / "local.json").read_text(encoding="utf-8"))[0]
+    assert "jira_comment_id" not in local_row
+    assert load_credentials(tmp_path / "missing.env") is None
+
+    def denied(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"message": token})
+
+    failed = NoteStore(
+        tmp_path / "failed.json",
+        publisher=JiraPublisher(creds, transport=httpx.MockTransport(denied)),
+    )
+    with pytest.raises(JiraPublishError) as caught:
+        failed.write(ticket_id="BUGS-53", body=body, idempotency_key="other-key", approved=True)
+    assert token not in str(caught.value)
+    assert not (tmp_path / "failed.json").exists()
+
+
 def test_missing_spec_section_stops_without_naming_a_layer():
     question = "У BUGS-42 хибна цифра маржі. Назви один шар і розділ спеки."
     lookup = ToolCallRecord(

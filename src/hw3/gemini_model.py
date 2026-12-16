@@ -54,6 +54,19 @@ def capture_function_part(part: Any) -> dict[str, Any]:
     return payload
 
 
+def _provider_usage(usage: Any) -> tuple[int, int] | None:
+    """Prompt and output tokens from Gemini. Output includes thinking tokens when billed."""
+    if usage is None:
+        return None
+    prompt = getattr(usage, "prompt_token_count", None)
+    candidates = getattr(usage, "candidates_token_count", None)
+    if not isinstance(prompt, int) or not isinstance(candidates, int):
+        return None
+    thoughts = getattr(usage, "thoughts_token_count", None)
+    output = candidates + thoughts if isinstance(thoughts, int) and thoughts > 0 else candidates
+    return prompt, output
+
+
 def _declarations(tools: list[dict]) -> list[types.Tool] | None:
     if not tools:
         return None
@@ -143,8 +156,7 @@ class GeminiToolModel:
         return contents
 
     def _parse(self, response: Any) -> ModelTurn:
-        usage = getattr(response, "usage_metadata", None)
-        completion_tokens = getattr(usage, "candidates_token_count", None) if usage is not None else None
+        counted = _provider_usage(getattr(response, "usage_metadata", None))
         candidates = getattr(response, "candidates", None) or []
         parts = []
         if candidates and getattr(candidates[0], "content", None) is not None:
@@ -167,8 +179,10 @@ class GeminiToolModel:
             if text:
                 texts.append(text)
         turn = ModelTurn(self._redact("\n".join(texts)) if texts else None, calls)
-        if isinstance(completion_tokens, int) and completion_tokens > 0:
-            turn.completion_tokens = completion_tokens
+        if counted is not None:
+            turn.prompt_tokens = counted[0]
+            turn.completion_tokens = counted[1]
+            turn.usage_source = "provider"
         return turn
 
     def _replay_call(self, call: dict[str, Any]) -> types.Part:

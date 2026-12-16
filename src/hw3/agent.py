@@ -94,6 +94,8 @@ class Agent:
         self.clock = clock or time.monotonic
         self.context_diet = context_diet
         self.stage_ms: dict[str, float] = {"model": 0.0, "search": 0.0, "rerank": 0.0, "tools": 0.0}
+        self._usage_sources: list[str] = []
+        self.last_usage_source = "estimated"
         self.system = render_system_prompt()
         self.dialogue = Dialogue()
         self.denied: set[str] = set()
@@ -123,6 +125,7 @@ class Agent:
         model_calls = 0
         start = self.clock()
         stop_reason = "final"
+        self._usage_sources = []
 
         while True:
             if prompt_tokens + completion_tokens >= self.limits.max_tokens:
@@ -145,10 +148,10 @@ class Agent:
             model_started = self.clock()
             turn = self.model.complete(messages, list(load_tool_specs().values()), context=context)
             self.stage_ms["model"] += max(0.0, self.clock() - model_started) * 1000
-            estimated_prompt = max(1, len(json.dumps(messages, ensure_ascii=False)) // 4)
-            prompt_tokens += estimated_prompt
-            completion_tokens += turn.completion_tokens
-            usd += (estimated_prompt * INPUT_USD_PER_MTOK + turn.completion_tokens * OUTPUT_USD_PER_MTOK) / 1_000_000
+            charged_prompt, charged_completion, charged_usd = self._charge(turn, messages)
+            prompt_tokens += charged_prompt
+            completion_tokens += charged_completion
+            usd += charged_usd
             model_calls += 1
             if not turn.tool_calls:
                 answer = turn.content or ""
@@ -184,7 +187,14 @@ class Agent:
         answer = final.content or (
             f"Частковий результат: бюджет виконання вичерпано ({stop_reason})."
         )
-        completion_tokens += final.completion_tokens
+        if getattr(final, "usage_source", "estimated") == "provider" and getattr(final, "prompt_tokens", None) is not None:
+            charged_prompt, charged_completion, charged_usd = self._charge(final, final_messages)
+            prompt_tokens += charged_prompt
+            completion_tokens += charged_completion
+            usd += charged_usd
+        else:
+            completion_tokens += final.completion_tokens
+            self._usage_sources.append("estimated")
         self.dialogue.add("assistant", answer)
         return self._result(
             answer, stop_reason, model_calls, turn_results, prompt_tokens, completion_tokens, usd, start
@@ -279,6 +289,19 @@ class Agent:
             messages.append({"role": "tool", "name": record.name, "content": record.text[:1500]})
         return messages
 
+    def _charge(self, turn: Any, messages: list[dict[str, Any]]) -> tuple[int, int, float]:
+        """Provider counters when the model sent them. Otherwise the same len/4 estimate."""
+        estimated_prompt = max(1, len(json.dumps(messages, ensure_ascii=False)) // 4)
+        completion = int(turn.completion_tokens)
+        if getattr(turn, "usage_source", "estimated") == "provider" and getattr(turn, "prompt_tokens", None) is not None:
+            prompt = int(turn.prompt_tokens)
+            self._usage_sources.append("provider")
+        else:
+            prompt = estimated_prompt
+            self._usage_sources.append("estimated")
+        usd = (prompt * INPUT_USD_PER_MTOK + completion * OUTPUT_USD_PER_MTOK) / 1_000_000
+        return prompt, completion, usd
+
     def _add_tool_stage(self, record: ToolCallRecord) -> None:
         if record.name == "search_corpus":
             self.stage_ms["search"] += float(getattr(self.search, "last_search_ms", 0.0) or 0.0)
@@ -309,6 +332,8 @@ class Agent:
         start: float,
     ) -> AgentResult:
         elapsed = max(0.0, self.clock() - start) * 1000
+        sources = self._usage_sources
+        self.last_usage_source = "provider" if sources and set(sources) == {"provider"} else "estimated"
         notes_written = self.notes.written if self.notes is not None else 0
         unauthorized = self.notes.unauthorized if self.notes is not None else 0
         return AgentResult(

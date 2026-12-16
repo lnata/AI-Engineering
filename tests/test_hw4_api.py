@@ -453,9 +453,52 @@ def test_benchmark_artifact_has_the_required_shape() -> None:
     assert payload["latency"]["usage_per_1000"]["judge_usd"] == 0.0
     assert payload["measurement"]["scripted"]["usage_source"] == "estimated"
     live = payload["measurement"]["live"]
+    full = payload["measurement"]["full_path"]
+    assert live["status"] == full["status"]
+    assert live.get("path") == "agent"
     if live["status"] == "pending_api_key":
         assert "usd_per_1000" not in live
+        assert "usd" not in live
         assert live["questions"] == 0
+        assert "usd_per_1000" not in full
+        assert full["questions"] == 0
+    retired = payload["measurement"].get("model_only_retired")
+    if retired:
+        assert retired.get("llm_mode") == "http"
+
+
+def test_http_mode_keeps_the_agent_path() -> None:
+    from types import SimpleNamespace
+
+    from src.hw4.api import _build_llm
+    from src.hw4.llm import HttpLLM, ScriptedCopilot
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = _settings(
+        llm_mode="http",
+        http_base_url="https://example.invalid/v1/chat/completions",
+        http_api_key="not-used",
+        runtime_dir="data/hw4/runtime-http-guard",
+    )
+    llm = _build_llm(app, settings)
+    try:
+        assert isinstance(llm.primary, ScriptedCopilot)
+        assert not isinstance(llm.primary, HttpLLM)
+        assert type(llm.backup).__name__ == "DegradedBackup"
+    finally:
+        app.state.mcp.close()
+
+
+def test_full_path_measurement_does_not_invent_a_cost(monkeypatch) -> None:
+    from src.hw4.benchmark import full_path_measurement
+
+    monkeypatch.setattr("src.hw3.model_select.gemini_key", lambda: "")
+    row = full_path_measurement()
+    assert row["status"] == "pending_api_key"
+    assert row["path"] == "agent"
+    assert row["questions"] == 0
+    assert "usd" not in row
+    assert "usd_per_1000" not in row
 
 
 def test_finance_figure_names_exactly_one_layer_and_the_spec_section() -> None:

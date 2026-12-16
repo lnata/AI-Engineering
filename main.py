@@ -56,14 +56,14 @@ def _run_hw3_pipeline() -> None:
 
 def answer_hw3(question: str, *, role: str, approvals: list[str], faults: str) -> None:
     from src.hw3.agent import Agent
+    from src.hw3.jira_publish import open_note_store
     from src.hw3.memory import MemoryStore
-    from src.hw3.notes import NoteStore
 
     runtime = ROOT / "data" / "hw3" / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     agent = Agent(
         memory=MemoryStore(runtime / "memory.json"),
-        notes=NoteStore(runtime / "notes.json"),
+        notes=open_note_store(runtime / "notes.json"),
         approvals=set(approvals),
         faults=[item.strip() for item in faults.split(",") if item.strip()],
         caller_role=role,

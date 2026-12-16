@@ -39,6 +39,8 @@ class ModelTurn:
         self.tool_calls = tool_calls or []
         blob = content or str(self.tool_calls)
         self.completion_tokens = max(1, len(blob) // 4)
+        self.prompt_tokens: int | None = None
+        self.usage_source = "estimated"
 
 
 class TurnContext:

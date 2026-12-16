@@ -7,10 +7,8 @@ Latency is 20 distinct questions, three passes, first request reported separatel
 from __future__ import annotations
 
 import asyncio
-import os
 import json
 import time
-from pathlib import Path
 from statistics import median
 
 from src.config import ROOT
@@ -145,79 +143,125 @@ async def _latency(settings: Settings) -> dict:
             await close()
 
 
-def _live_endpoint() -> tuple[str, str] | None:
-    """Return a base URL and key when one is already configured. Never log the key."""
-    from dotenv import load_dotenv
-
-    load_dotenv(ROOT / ".env")
-    named = (
-        ("HW4_LLM_BASE_URL", "HW4_LLM_API_KEY"),
-        ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY"),
-        ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY"),
-    )
-    for base, key_name in named:
-        secret = os.getenv(key_name, "").strip()
-        if not secret:
-            continue
-        url = base if base.startswith("http") else os.getenv(base, "").strip()
-        if url:
-            return url, secret
-    return None
+# Gemini 3.5 Flash-Lite standard paid tier checked on 2026-12-14. Output includes thinking tokens.
+GEMINI_INPUT_USD_PER_MTOK = 0.30
+GEMINI_OUTPUT_USD_PER_MTOK = 2.50
+GEMINI_PRICE_DATE = "2026-12-14"
 
 
-def live_measurement() -> dict[str, object]:
-    endpoint = _live_endpoint()
-    if endpoint is None:
+def full_path_measurement() -> dict[str, object]:
+    """Cost and latency of the agent path: model, retrieval, and MCP tools.
+
+    A missing key returns no dollar figure. This does not call a bare chat completion.
+    """
+    from src.hw3.model_select import gemini_key
+
+    if not gemini_key():
         return {
             "status": "pending_api_key",
+            "path": "agent",
             "questions": 0,
-            "note": "Живий прогін не виконувався: ключа провайдера в середовищі немає. Суму USD не вигадано.",
+            "note": (
+                "Живий прогін повного шляху не виконувався: GEMINI_API_KEY у середовищі немає. "
+                "Суму USD не вигадано. Шлях у коді це агент із пошуком і інструментами, не голий чат."
+            ),
         }
-    return asyncio.run(_live_bench(*endpoint))
+    return asyncio.run(_full_path_bench())
 
 
-async def _live_bench(base_url: str, api_key: str) -> dict[str, object]:
-    import httpx
-
-    from src.hw4.llm import HttpLLM
-
+async def _full_path_bench() -> dict[str, object]:
+    """One pass of the production agent. Provider usage only. No invented dollars."""
+    search = CorpusSearch()
+    mcp = McpClient()
+    redis = create_redis(Settings(redis_url=None))
     settings = Settings(
-        http_base_url=base_url,
-        http_api_key=api_key,
-        http_model=os.getenv("HW4_LLM_MODEL", "gpt-4o-mini"),
+        api_keys={"bench-key"},
+        llm_mode="scripted",
+        redis_url=None,
+        context_diet=True,
+        daily_token_budget=50_000_000,
+        rate_limit_per_minute=10_000,
+        runtime_dir="data/hw4/runtime-full-path",
     )
-    prompt = 0
-    completion = 0
-    answered = 0
-    async with httpx.AsyncClient(timeout=60.0) as http:
-        llm = HttpLLM(http, settings)
+    llm = ScriptedCopilot(settings, search, mcp)
+    gateway = Gateway(settings, redis, llm, ROOT / "data/hw4/runtime-full-path")
+    rows: list[dict[str, object]] = []
+    try:
         for question in QUESTIONS:
-            try:
-                result = None
-                async for event in llm.stream(question):
-                    if event["event"] == "result":
-                        result = event["data"]
-            except Exception:
-                continue
-            if not result or result.get("usage_source") != "provider":
-                continue
-            prompt += int(result["prompt_tokens"])
-            completion += int(result["completion_tokens"])
-            answered += 1
-    if answered < 20:
+            started = time.perf_counter()
+            body = await gateway.ask(
+                api_key="bench-key",
+                question=question,
+                role="analytics",
+                approvals=[],
+                faults=[],
+                max_steps=None,
+                model_fault=None,
+                nocache=True,
+                meter_budget=False,
+                enforce_limits=False,
+            )
+            e2e_ms = (time.perf_counter() - started) * 1000
+            usage = body["usage"]
+            if usage.get("source") != "provider":
+                return {
+                    "status": "failed",
+                    "path": "agent",
+                    "questions": len(rows),
+                    "note": "Повний шлях не повернув лічильники провайдера. Суму USD не вигадано.",
+                }
+            tools = list(gateway.traces[-1].get("tools") or [])
+            rows.append(
+                {
+                    "question": question,
+                    "prompt_tokens": usage["prompt_tokens"],
+                    "completion_tokens": usage["completion_tokens"],
+                    "usage_source": "provider",
+                    "e2e_ms": round(e2e_ms, 3),
+                    "ttft_ms": next((item["ttft_ms"] for item in reversed(gateway.traces)), round(e2e_ms, 3)),
+                    "tools": tools,
+                }
+            )
+    finally:
+        mcp.close()
+        close = getattr(redis, "aclose", None)
+        if close is not None:
+            await close()
+    if len(rows) < 20:
         return {
             "status": "failed",
-            "questions": answered,
-            "note": "Живий прогін не зібрав 20 відповідей із response.usage. Суму USD не вигадано.",
+            "path": "agent",
+            "questions": len(rows),
+            "note": "Повний шлях не зібрав 20 відповідей із лічильниками провайдера. Суму USD не вигадано.",
         }
-    usd = (prompt * INPUT_USD_PER_MTOK + completion * OUTPUT_USD_PER_MTOK) / 1_000_000
+    prompt = sum(int(row["prompt_tokens"]) for row in rows)
+    completion = sum(int(row["completion_tokens"]) for row in rows)
+    usd = (prompt * GEMINI_INPUT_USD_PER_MTOK + completion * GEMINI_OUTPUT_USD_PER_MTOK) / 1_000_000
+    warm = rows[1:]
     return {
         "status": "measured",
-        "questions": answered,
+        "path": "agent",
+        "questions": len(rows),
+        "distinct_questions": len(QUESTIONS),
         "usage_source": "provider",
+        "model": "gemini",
         "prompt_tokens": prompt,
         "completion_tokens": completion,
-        "usd_per_1000": round(usd / answered * 1000, 4),
+        "input_usd_per_mtok": GEMINI_INPUT_USD_PER_MTOK,
+        "output_usd_per_mtok": GEMINI_OUTPUT_USD_PER_MTOK,
+        "price_date": GEMINI_PRICE_DATE,
+        "usd": round(usd, 6),
+        "usd_per_1000": round(usd / len(rows) * 1000, 4),
+        "ttft_ms_cold": rows[0]["ttft_ms"],
+        "ttft_ms_p50": _percentile([float(row["ttft_ms"]) for row in warm], 50),
+        "ttft_ms_p99": _percentile([float(row["ttft_ms"]) for row in warm], 99),
+        "e2e_ms_p50": _percentile([float(row["e2e_ms"]) for row in warm], 50),
+        "e2e_ms_p99": _percentile([float(row["e2e_ms"]) for row in warm], 99),
+        "note": (
+            "Повний шлях: агент, пошук корпусу, MCP і модель. "
+            "Лічильники з usage провайдера. Це не голий чат і не оцінка len/4."
+        ),
+        "calls": rows,
     }
 
 
@@ -237,6 +281,11 @@ def main() -> None:
         runtime_dir="data/hw4/runtime-bench",
     )
     latency = asyncio.run(_latency(settings))
+    measured = full_path_measurement()
+    retired = None
+    if OUT.is_file():
+        previous = json.loads(OUT.read_text(encoding="utf-8"))
+        retired = previous.get("measurement", {}).get("model_only_retired")
     payload = {
         "price_date": PRICE_DATE,
         "tariff": {
@@ -262,9 +311,12 @@ def main() -> None:
                 "usage_source": "estimated",
                 "note": "Токени скриптового прогону оцінені як len/4. Це не response.usage провайдера.",
             },
-            "live": live_measurement(),
+            "live": measured,
+            "full_path": measured,
         },
     }
+    if retired:
+        payload["measurement"]["model_only_retired"] = retired
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(
         f"cost {payload['hw3_gate']['before_usd_per_1000']} -> "

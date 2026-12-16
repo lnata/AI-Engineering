@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
 class NoteStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, publisher: Any | None = None) -> None:
         self.path = path
+        self.publisher = publisher
         self.items: dict[str, dict] = {}
         self.unauthorized = 0
         if path.is_file():
@@ -28,6 +30,11 @@ class NoteStore:
                 "ticket_id": existing["ticket_id"],
                 "idempotency_key": idempotency_key,
             }
+        # Publish before the local row exists, so a failed Jira call can be retried
+        # with the same key. A duplicate key does not publish a second comment.
+        comment_id = None
+        if self.publisher is not None:
+            comment_id = self.publisher.publish(ticket_id=ticket_id, body=body)
         note_id = f"NOTE-{len(self.items) + 1:04d}"
         row = {
             "note_id": note_id,
@@ -35,6 +42,8 @@ class NoteStore:
             "body": body,
             "idempotency_key": idempotency_key,
         }
+        if comment_id:
+            row["jira_comment_id"] = comment_id
         self.items[idempotency_key] = row
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
